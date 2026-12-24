@@ -225,80 +225,7 @@ export interface SampleContact {
   };
 }
 
-const SAMPLE_CONTACTS: SampleContact[] = [
-  {
-    id: 'c_shanthosh',
-    name: 'shanthosh Frd',
-    avatar: 'https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=400&q=80',
-    time: '1:57 PM',
-    initialGroup: 'recent',
-    status: {
-      type: 'photo',
-      mediaUrl: 'https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=800&q=80',
-      caption: 'Blessings from temple festival 🙏✨',
-    },
-  },
-  {
-    id: 'c_giri',
-    name: 'Giri Anna',
-    avatar: 'https://images.unsplash.com/photo-1582510003544-4d00b7f74220?auto=format&fit=crop&w=400&q=80',
-    time: '6 minutes ago',
-    initialGroup: 'recent',
-    status: {
-      type: 'photo',
-      mediaUrl: 'https://images.unsplash.com/photo-1582510003544-4d00b7f74220?auto=format&fit=crop&w=800&q=80',
-      caption: 'Evening celebration with family 🌺',
-    },
-  },
-  {
-    id: 'c_dhivya',
-    name: '💝Dhivya Sister🥰🌸',
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-    time: 'Yesterday',
-    initialGroup: 'viewed',
-    status: {
-      type: 'photo',
-      mediaUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80',
-      caption: 'College memories and celebrations 💕',
-    },
-  },
-  {
-    id: 'c_mahes',
-    name: '💖Mahes💍',
-    avatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=400&q=80',
-    time: 'Yesterday',
-    initialGroup: 'viewed',
-    status: {
-      type: 'photo',
-      mediaUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=800&q=80',
-      caption: 'Traditional family day out 🌸',
-    },
-  },
-  {
-    id: 'c_amma',
-    name: '💖Amma ✨',
-    avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=400&q=80',
-    time: '8:31 AM',
-    initialGroup: 'viewed',
-    status: {
-      type: 'photo',
-      mediaUrl: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=800&q=80',
-      caption: 'Morning prayer & peaceful moments ✨',
-    },
-  },
-  {
-    id: 'c_yogesh',
-    name: 'Yogesh',
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-    time: 'Yesterday',
-    initialGroup: 'viewed',
-    status: {
-      type: 'photo',
-      mediaUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=800&q=80',
-      caption: 'Weekend beach vibes 🏖️🌊',
-    },
-  },
-];
+const SAMPLE_CONTACTS: SampleContact[] = [];
 
 export const WhatsAppStatusView: React.FC<WhatsAppStatusViewProps> = ({
   isDark = false,
@@ -340,7 +267,7 @@ export const WhatsAppStatusView: React.FC<WhatsAppStatusViewProps> = ({
   const [activeContactStories, setActiveContactStories] = useState<StatusItem[]>([]);
   const [isViewedOpen, setIsViewedOpen] = useState(true);
   const [viewedContactIds, setViewedContactIds] = useState<Set<string>>(
-    () => new Set(['c_dhivya', 'c_mahes', 'c_amma', 'c_yogesh'])
+    () => new Set()
   );
   const [showAddModal, setShowAddModal] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
@@ -957,7 +884,7 @@ export const WhatsAppStatusView: React.FC<WhatsAppStatusViewProps> = ({
       )}
 
       {/* ══════ MAIN UPDATES LIST (Exact Replica of WhatsApp Android Screenshot) ══════ */}
-      <main className="w-full max-w-xl mx-auto flex-1 relative z-10 pb-28 divide-y divide-transparent">
+      <main className="w-full max-w-xl mx-auto flex-1 relative z-10 pb-12 divide-y divide-transparent">
         {/* ── SECTION TITLE: Status ── */}
         <div className="px-4 pt-3 pb-1">
           <h2 className="text-[19px] font-bold text-[#111b21] dark:text-[#e9edef] tracking-tight">
@@ -1221,8 +1148,8 @@ export const WhatsAppStatusView: React.FC<WhatsAppStatusViewProps> = ({
         )}
       </main>
 
-      {/* ══════ 4. FLOATING ACTION BUTTONS (Exact Replica of Screenshot) ══════ */}
-      <div className="fixed bottom-20 right-4 z-40 flex flex-col items-center gap-3">
+      {/* ══════ 4. FLOATING ACTION BUTTONS ══════ */}
+      <div className="fixed bottom-6 right-4 z-40 flex flex-col items-center gap-3">
         {/* Pencil Button for Text Status */}
         <button
           type="button"
@@ -1253,56 +1180,6 @@ export const WhatsAppStatusView: React.FC<WhatsAppStatusViewProps> = ({
         </button>
       </div>
 
-      {/* ══════ 5. BOTTOM NAVIGATION BAR (Exact Replica of Screenshot) ══════ */}
-      <nav className="sticky bottom-0 left-0 right-0 z-30 bg-white dark:bg-[#111b21] border-t border-slate-100 dark:border-[#202c33] py-2 px-6 flex items-center justify-around select-none">
-        {/* 1. Chats */}
-        <button
-          onClick={() => onBackToChat?.()}
-          className="flex flex-col items-center gap-1 text-[#54656f] dark:text-[#8696a0] hover:text-[#111b21] dark:hover:text-white transition-colors cursor-pointer group"
-        >
-          <div className="px-5 py-0.5 rounded-full group-hover:bg-slate-100 dark:group-hover:bg-[#202c33] transition-colors">
-            <MessageSquare className="w-5 h-5" />
-          </div>
-          <span className="text-[11px] font-medium leading-none">Chats</span>
-        </button>
-
-        {/* 2. Updates (Active with Green Pill Highlight) */}
-        <button
-          onClick={() => {}}
-          className="flex flex-col items-center gap-1 text-[#111b21] dark:text-white cursor-pointer"
-        >
-          <div className="px-5 py-0.5 rounded-full bg-[#d9fdd3] dark:bg-[#103629] text-[#0a3323] dark:text-[#25D366] transition-colors">
-            <CircleDot className="w-5 h-5 stroke-[2.2]" />
-          </div>
-          <span className="text-[11px] font-bold leading-none">Updates</span>
-        </button>
-
-        {/* 3. Communities */}
-        <button
-          onClick={() => {
-            showToast?.('Engineering Study Circle active 👥', 'info');
-          }}
-          className="flex flex-col items-center gap-1 text-[#54656f] dark:text-[#8696a0] hover:text-[#111b21] dark:hover:text-white transition-colors cursor-pointer group"
-        >
-          <div className="px-5 py-0.5 rounded-full group-hover:bg-slate-100 dark:group-hover:bg-[#202c33] transition-colors">
-            <Users className="w-5 h-5" />
-          </div>
-          <span className="text-[11px] font-medium leading-none">Communities</span>
-        </button>
-
-        {/* 4. Calls */}
-        <button
-          onClick={() => {
-            showToast?.('WhatsApp Calling active 📞', 'info');
-          }}
-          className="flex flex-col items-center gap-1 text-[#54656f] dark:text-[#8696a0] hover:text-[#111b21] dark:hover:text-white transition-colors cursor-pointer group"
-        >
-          <div className="px-5 py-0.5 rounded-full group-hover:bg-slate-100 dark:group-hover:bg-[#202c33] transition-colors">
-            <Phone className="w-5 h-5" />
-          </div>
-          <span className="text-[11px] font-medium leading-none">Calls</span>
-        </button>
-      </nav>
 
       {/* ══════ 5. FULL-SCREEN STATUS VIEWER MODAL ══════ */}
       {activeStoryGroup && activeStoryItem && (

@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.dhanya.navigation',
-  appName: 'Dhanya',
+  appName: 'ENGHUB',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

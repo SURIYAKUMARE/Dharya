@@ -220,7 +220,7 @@ class SmartNotificationService {
       if (savedNotifs) {
         const parsed = JSON.parse(savedNotifs);
         if (Array.isArray(parsed)) {
-          this.notifications = parsed;
+          this.notifications = parsed.slice(0, 100);
         }
       }
 
@@ -238,12 +238,34 @@ class SmartNotificationService {
     }
 
     this.isInitialized = true;
+
+    // Keep the badge and notification center in sync when another app tab marks alerts read.
+    window.addEventListener('storage', (event) => {
+      if (event.key === STORAGE_NOTIFICATIONS_KEY && event.newValue) {
+        try {
+          const parsed = JSON.parse(event.newValue);
+          if (Array.isArray(parsed)) {
+            this.notifications = parsed.slice(0, 100);
+            this.notify();
+          }
+        } catch {}
+      } else if (event.key === STORAGE_SETTINGS_KEY && event.newValue) {
+        try {
+          const parsed = JSON.parse(event.newValue);
+          if (parsed && typeof parsed === 'object') {
+            this.settings = { ...this.settings, ...parsed };
+            this.notify();
+          }
+        } catch {}
+      }
+    });
   }
 
   private persist() {
     if (typeof window === 'undefined') return;
+    this.notifications = this.notifications.slice(0, 100);
     try {
-      localStorage.setItem(STORAGE_NOTIFICATIONS_KEY, JSON.stringify(this.notifications.slice(0, 100)));
+      localStorage.setItem(STORAGE_NOTIFICATIONS_KEY, JSON.stringify(this.notifications));
       localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(this.settings));
     } catch {}
     this.notify();
@@ -307,7 +329,7 @@ class SmartNotificationService {
     const notification: SmartNotification = {
       id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       senderId: (msg.sender as any) === 'sadhana' ? 'sadhana' : 'surya',
-      senderName: this.settings.hideSenderName || this.settings.ultraPrivacyMode ? 'Dhanya' : senderDisplayName,
+      senderName: this.settings.hideSenderName || this.settings.ultraPrivacyMode ? 'Dharya' : senderDisplayName,
       senderAvatar,
       chatId: msg.chatId || 'dharya-surya-sadhana',
       messageId: msg.id,
@@ -332,22 +354,27 @@ class SmartNotificationService {
    */
   private triggerBrowserPush(notif: SmartNotification) {
     if (typeof window === 'undefined' || typeof Notification === 'undefined') return;
-    if (Notification.permission !== 'granted') return;
+    if (!this.settings.browserPushEnabled || Notification.permission !== 'granted') return;
 
     // Do not pop up duplicate push if user is already looking right at the screen
     if (document.visibilityState === 'visible') return;
 
     try {
       const title = this.settings.hideSenderName || this.settings.ultraPrivacyMode
-        ? 'Dhanya Navigation'
+        ? 'Dharya'
         : notif.senderName;
 
       // Notice: The body strictly uses notif.smartTitle (sanitized AI text, never raw msg.text!)
-      new Notification(title, {
+      const desktopAlert = new Notification(title, {
         body: notif.smartTitle,
         icon: notif.senderAvatar || '/favicon.ico',
         tag: notif.id,
       });
+      desktopAlert.onclick = () => {
+        this.markAsRead(notif.id);
+        window.focus();
+        desktopAlert.close();
+      };
     } catch (e) {
       console.warn('[smartNotification] push error:', e);
     }

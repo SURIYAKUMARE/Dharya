@@ -110,15 +110,27 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   };
 
   const handleRequestPush = async () => {
-    if (typeof Notification !== 'undefined') {
+    if (typeof Notification === 'undefined') {
+      smartNotificationService.updateSettings({ browserPushEnabled: false });
+      return;
+    }
+
+    try {
       const perm = await Notification.requestPermission();
       smartNotificationService.updateSettings({ browserPushEnabled: perm === 'granted' });
+    } catch {
+      smartNotificationService.updateSettings({ browserPushEnabled: false });
     }
   };
+
+  const pushSupported = typeof Notification !== 'undefined';
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Notification center"
         className={`w-full max-w-md rounded-3xl shadow-2xl flex flex-col max-h-[85vh] overflow-hidden border transition-all ${
           isDark
             ? 'bg-[#1f2c34] text-[#e9edef] border-[#2a3942]'
@@ -145,7 +157,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 )}
               </div>
               <p className={`text-[11px] ${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                AI Privacy Protected ♡
+                Privacy safe alerts ♡
               </p>
             </div>
           </div>
@@ -200,12 +212,17 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 <div className="space-y-1">
                   <h4 className="font-bold text-sm">No new notifications</h4>
                   <p className={`text-xs max-w-xs mx-auto leading-relaxed ${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                    When messages arrive, our AI summarizes them into private alerts so raw conversation text is never exposed on your screen.
+                    When messages arrive, Dharya creates privacy-safe alerts without saving or showing the original conversation text.
                   </p>
                 </div>
               </div>
             ) : (
-              notifications.map((notif) => (
+              notifications.map((notif) => {
+                const hideDetails = settings.ultraPrivacyMode;
+                const displaySenderName = hideDetails || settings.hideSenderName ? 'Dharya' : notif.senderName;
+                const displaySmartTitle = hideDetails ? 'You have a new notification.' : notif.smartTitle;
+
+                return (
                 <div
                   key={notif.id}
                   onClick={() => {
@@ -229,14 +246,14 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                       isDark ? 'bg-[#233138]' : 'bg-white shadow-2xs border border-slate-100'
                     }`}
                   >
-                    {getCategoryIcon(notif.category)}
+                    {getCategoryIcon(hideDetails ? 'general' : notif.category)}
                   </div>
 
                   {/* Body Content */}
                   <div className="flex-1 min-w-0 pr-6">
                     <div className="flex items-center justify-between gap-1 mb-0.5">
                       <span className={`text-[12px] font-bold truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        {notif.senderName}
+                        {displaySenderName}
                       </span>
                       <span className={`text-[10px] shrink-0 ${isDark ? 'text-[#8696a0]' : 'text-slate-400'}`}>
                         {formatTime(notif.timestamp)}
@@ -245,7 +262,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
 
                     {/* Sanitized Smart Text (Never original text!) */}
                     <p className={`text-xs font-medium leading-snug ${isDark ? 'text-[#e9edef]' : 'text-slate-700'}`}>
-                      {notif.smartTitle}
+                      {displaySmartTitle}
                     </p>
 
                     <div className="flex items-center gap-1.5 mt-1.5">
@@ -271,7 +288,8 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         ) : (
@@ -286,7 +304,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
               <div className="space-y-0.5 pr-3">
                 <div className="font-bold text-[13px] text-slate-900 dark:text-white flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-[#16852D]" />
-                  <span>AI Smart Summaries</span>
+                  <span>Smart Summaries</span>
                 </div>
                 <p className={`${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
                   Convert incoming text into privacy-safe intent summaries (e.g. &quot;You have an exam tomorrow&quot;) instead of showing original text.
@@ -342,7 +360,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                   Hide Sender Identity
                 </div>
                 <p className={`${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                  Display notifications simply as &quot;Dhanya&quot; without showing who sent the message.
+                  Display notifications simply as &quot;Dharya&quot; without showing who sent the message.
                 </p>
               </div>
               <input
@@ -368,18 +386,22 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                   System Push Notifications
                 </div>
                 <p className={`${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                  Receive safe smart notifications on your lock screen and desktop even when the app is in the background.
+                  Show sanitized desktop alerts while Dharya is open in a background tab.
                 </p>
               </div>
               <button
                 onClick={handleRequestPush}
+                disabled={!pushSupported}
+                aria-label={settings.browserPushEnabled ? 'Desktop alerts enabled' : 'Enable desktop alerts'}
                 className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-colors shrink-0 ${
                   settings.browserPushEnabled
                     ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
-                    : 'bg-[#16852D] text-white hover:opacity-90'
+                    : pushSupported
+                      ? 'bg-[#16852D] text-white hover:opacity-90'
+                      : 'bg-slate-200 text-slate-500 cursor-not-allowed dark:bg-slate-700 dark:text-slate-400'
                 }`}
               >
-                {settings.browserPushEnabled ? 'Enabled ✓' : 'Enable'}
+                {settings.browserPushEnabled ? 'Enabled ✓' : pushSupported ? 'Enable' : 'Unavailable'}
               </button>
             </div>
 

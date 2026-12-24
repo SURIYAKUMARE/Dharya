@@ -331,6 +331,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
   useEffect(() => {
     const unsub = smartNotificationService.subscribe(() => {
       setUnreadNotifCount(smartNotificationService.getUnreadCount());
+      setBrowserNotificationsEnabled(smartNotificationService.getSettings().browserPushEnabled);
     });
     return unsub;
   }, []);
@@ -3963,6 +3964,23 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
             <span className="sm:hidden font-semibold">Lock</span>
           </button>
 
+          {/* Private, sanitized notification center */}
+          <button
+            type="button"
+            onClick={() => setShowNotificationCenter(true)}
+            className="relative p-2 rounded-full hover:bg-white/10 hover:text-white transition-colors cursor-pointer shrink-0"
+            title={unreadNotifCount > 0 ? `${unreadNotifCount} unread notifications` : 'Notifications'}
+            aria-label={unreadNotifCount > 0 ? `Notifications, ${unreadNotifCount} unread` : 'Notifications'}
+            aria-haspopup="dialog"
+          >
+            {unreadNotifCount > 0 ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
+            {unreadNotifCount > 0 && (
+              <span className={`absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] leading-4 font-bold text-center ring-2 ${isDark ? 'ring-[#202c33]' : 'ring-[#f0f2f5]'}`}>
+                {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+              </span>
+            )}
+          </button>
+
           {/* In-chat Search (Desktop only) */}
           <button
             onClick={() => setSidePanelMode((prev) => (prev === 'search' ? 'none' : 'search'))}
@@ -7105,11 +7123,16 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           browserNotificationsEnabled={browserNotificationsEnabled}
           onRequestBrowserNotifications={() => {
             if (typeof Notification !== 'undefined') {
-              Notification.requestPermission().then((perm) => {
-                const granted = perm === 'granted';
-                setBrowserNotificationsEnabled(granted);
-                showToast(granted ? 'Browser notifications enabled!' : 'Permission denied.', granted ? 'success' : 'info');
-              });
+              Notification.requestPermission()
+                .then((perm) => {
+                  const granted = perm === 'granted';
+                  setBrowserNotificationsEnabled(granted);
+                  smartNotificationService.updateSettings({ browserPushEnabled: granted });
+                  showToast(granted ? 'Browser notifications enabled!' : 'Permission denied.', granted ? 'success' : 'info');
+                })
+                .catch(() => showToast('Browser notification permission could not be changed.', 'info'));
+            } else {
+              showToast('This browser does not support desktop notifications.', 'info');
             }
           }}
           hideNotificationPreview={hideNotificationPreview}

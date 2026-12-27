@@ -10,6 +10,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   Bell,
   BellRing,
@@ -110,20 +111,10 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   };
 
   const handleRequestPush = async () => {
-    if (typeof Notification === 'undefined') {
-      smartNotificationService.updateSettings({ browserPushEnabled: false });
-      return;
-    }
-
-    try {
-      const perm = await Notification.requestPermission();
-      smartNotificationService.updateSettings({ browserPushEnabled: perm === 'granted' });
-    } catch {
-      smartNotificationService.updateSettings({ browserPushEnabled: false });
-    }
+    await smartNotificationService.requestNotificationPermission();
   };
 
-  const pushSupported = typeof Notification !== 'undefined';
+  const pushSupported = Capacitor.isNativePlatform() || typeof Notification !== 'undefined';
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
@@ -383,16 +374,16 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
             >
               <div className="space-y-0.5 pr-3">
                 <div className="font-bold text-[13px] text-slate-900 dark:text-white">
-                  System Push Notifications
+                  Phone &amp; Desktop Notifications
                 </div>
                 <p className={`${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                  Show sanitized desktop alerts while Dharya is open in a background tab.
+                  Show privacy-safe message alerts on this phone or desktop while the app is running in the background.
                 </p>
               </div>
               <button
                 onClick={handleRequestPush}
                 disabled={!pushSupported}
-                aria-label={settings.browserPushEnabled ? 'Desktop alerts enabled' : 'Enable desktop alerts'}
+                aria-label={settings.browserPushEnabled ? 'Message notifications enabled' : 'Enable message notifications'}
                 className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-colors shrink-0 ${
                   settings.browserPushEnabled
                     ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'

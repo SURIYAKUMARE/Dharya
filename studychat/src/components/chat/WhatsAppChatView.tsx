@@ -2828,18 +2828,15 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     }
   };
 
-  // Notification taps from the notification center and desktop alert both open the message.
-  useEffect(() => {
-    const openFromDesktopNotification = (event: Event) => {
-      const notification = (event as CustomEvent<SmartNotification>).detail;
-      if (!notification?.id) return;
-      smartNotificationService.markAsRead(notification.id);
-      openNotification(notification);
-    };
+  const openNotificationRef = useRef(openNotification);
+  openNotificationRef.current = openNotification;
 
-    window.addEventListener('dharya_open_notification', openFromDesktopNotification);
-    return () => window.removeEventListener('dharya_open_notification', openFromDesktopNotification);
-  }, [activeChatId, handleSelectConversation]);
+  // Keep this listener mounted through Android cold starts and app-login transitions.
+  useEffect(() => {
+    return smartNotificationService.subscribeNotificationOpen((notification) => {
+      openNotificationRef.current(notification);
+    });
+  }, []);
 
   // Wait for the selected conversation to load and render before scrolling to its message.
   useEffect(() => {
@@ -7175,18 +7172,13 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           }}
           browserNotificationsEnabled={browserNotificationsEnabled}
           onRequestBrowserNotifications={() => {
-            if (typeof Notification !== 'undefined') {
-              Notification.requestPermission()
-                .then((perm) => {
-                  const granted = perm === 'granted';
-                  setBrowserNotificationsEnabled(granted);
-                  smartNotificationService.updateSettings({ browserPushEnabled: granted });
-                  showToast(granted ? 'Browser notifications enabled!' : 'Permission denied.', granted ? 'success' : 'info');
-                })
-                .catch(() => showToast('Browser notification permission could not be changed.', 'info'));
-            } else {
-              showToast('This browser does not support desktop notifications.', 'info');
-            }
+            smartNotificationService.requestNotificationPermission().then((granted) => {
+              setBrowserNotificationsEnabled(granted);
+              showToast(
+                granted ? 'Message notifications enabled!' : 'Notification permission denied.',
+                granted ? 'success' : 'info'
+              );
+            });
           }}
           hideNotificationPreview={hideNotificationPreview}
           onToggleHidePreview={() => {

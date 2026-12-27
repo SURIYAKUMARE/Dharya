@@ -605,12 +605,12 @@ export const ChatSidePanel: React.FC<ChatSidePanelProps> = ({
                 </button>
               </div>
 
-              {/* Browser Push Notifications */}
+              {/* Phone and desktop message notifications */}
               <div className="flex items-center justify-between p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-inherit text-xs">
                 <div>
-                  <p className="font-semibold">Browser Push Notifications</p>
+                  <p className="font-semibold">Message Notifications</p>
                   <p className="text-[10px] text-[#707A72]">
-                    {browserNotificationsEnabled ? 'Permission granted' : 'Click to enable desktop alerts'}
+                    {browserNotificationsEnabled ? 'Phone and desktop alerts enabled' : 'Tap to enable message alerts'}
                   </p>
                 </div>
                 <button

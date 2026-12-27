@@ -12,6 +12,8 @@
  */
 
 import { ExtendedChatMessage } from './supabaseClient';
+import { Capacitor } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
 
 export type NotificationCategory =
   | 'academic'
@@ -206,6 +208,8 @@ class SmartNotificationService {
     hideSenderName: false,
   };
   private listeners: Set<() => void> = new Set();
+  private notificationOpenListeners = new Set<(notification: SmartNotification) => void>();
+  private pendingOpenedNotification: SmartNotification | null = null;
   private isInitialized = false;
 
   constructor() {
@@ -259,6 +263,33 @@ class SmartNotificationService {
         } catch {}
       }
     });
+
+    this.initializeNativeNotifications();
+  }
+
+  private initializeNativeNotifications() {
+    if (!Capacitor.isNativePlatform()) return;
+
+    void LocalNotifications.createChannel({
+      id: 'enghub-messages',
+      name: 'ENGHUB messages',
+      description: 'New private chat messages',
+      importance: 4,
+      visibility: 0,
+      vibration: true,
+    }).catch((error) => console.warn('[smartNotification] channel setup failed:', error));
+
+    void LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
+      const notificationId = action.notification.extra?.notificationId;
+      if (typeof notificationId !== 'string') return;
+      const notification = this.notifications.find((item) => item.id === notificationId);
+      if (notification) this.openNotification(notification);
+    }).catch((error) => console.warn('[smartNotification] native action listener failed:', error));
+
+    void LocalNotifications.checkPermissions().then((permission) => {
+      this.settings.browserPushEnabled = permission.display === 'granted';
+      this.persist();
+    }).catch((error) => console.warn('[smartNotification] permission check failed:', error));
   }
 
   private persist() {
@@ -299,6 +330,47 @@ class SmartNotificationService {
   public updateSettings(partial: Partial<NotificationSettings>) {
     this.settings = { ...this.settings, ...partial };
     this.persist();
+  }
+
+  public async requestNotificationPermission(): Promise<boolean> {
+    try {
+      let granted = false;
+      if (Capacitor.isNativePlatform()) {
+        let permission = await LocalNotifications.checkPermissions();
+        if (permission.display !== 'granted') {
+          permission = await LocalNotifications.requestPermissions();
+        }
+        granted = permission.display === 'granted';
+      } else if (typeof Notification !== 'undefined') {
+        granted = (await Notification.requestPermission()) === 'granted';
+      }
+
+      this.updateSettings({ browserPushEnabled: granted });
+      return granted;
+    } catch (error) {
+      console.warn('[smartNotification] permission request failed:', error);
+      this.updateSettings({ browserPushEnabled: false });
+      return false;
+    }
+  }
+
+  public subscribeNotificationOpen(listener: (notification: SmartNotification) => void): () => void {
+    this.notificationOpenListeners.add(listener);
+    if (this.pendingOpenedNotification) {
+      const pending = this.pendingOpenedNotification;
+      this.pendingOpenedNotification = null;
+      queueMicrotask(() => listener(pending));
+    }
+    return () => this.notificationOpenListeners.delete(listener);
+  }
+
+  private openNotification(notification: SmartNotification) {
+    this.markAsRead(notification.id);
+    if (this.notificationOpenListeners.size === 0) {
+      this.pendingOpenedNotification = notification;
+      return;
+    }
+    this.notificationOpenListeners.forEach((listener) => listener(notification));
   }
 
   /**
@@ -343,8 +415,12 @@ class SmartNotificationService {
     this.notifications.unshift(notification);
     this.persist();
 
-    // Trigger Browser Push Notification if enabled & document is in background
-    this.triggerBrowserPush(notification);
+    // Use Android's notification tray in the app and Web Notifications in a browser.
+    if (Capacitor.isNativePlatform()) {
+      void this.triggerNativeNotification(notification);
+    } else {
+      this.triggerBrowserPush(notification);
+    }
 
     return notification;
   }
@@ -371,14 +447,48 @@ class SmartNotificationService {
         tag: notif.id,
       });
       desktopAlert.onclick = () => {
-        this.markAsRead(notif.id);
         window.focus();
-        window.dispatchEvent(new CustomEvent('dharya_open_notification', { detail: notif }));
+        this.openNotification(notif);
         desktopAlert.close();
       };
     } catch (e) {
       console.warn('[smartNotification] push error:', e);
     }
+  }
+
+  private async triggerNativeNotification(notif: SmartNotification) {
+    if (!this.settings.browserPushEnabled || document.visibilityState === 'visible') return;
+
+    try {
+      const permission = await LocalNotifications.checkPermissions();
+      if (permission.display !== 'granted') return;
+
+      // Local alerts work while the app's live chat connection is active.
+      // A server push is required to wake a fully stopped app.
+      await LocalNotifications.schedule({
+        notifications: [{
+          id: this.nativeNotificationId(notif.messageId),
+          title: this.settings.hideSenderName || this.settings.ultraPrivacyMode
+            ? 'ENGHUB'
+            : `Message from ${notif.senderName}`,
+          body: this.settings.ultraPrivacyMode ? 'You have a new notification.' : notif.smartTitle,
+          schedule: { at: new Date(Date.now() + 500) },
+          channelId: 'enghub-messages',
+          autoCancel: true,
+          extra: { notificationId: notif.id },
+        }],
+      });
+    } catch (error) {
+      console.warn('[smartNotification] native notification failed:', error);
+    }
+  }
+
+  private nativeNotificationId(messageId: string): number {
+    let hash = 0;
+    for (let index = 0; index < messageId.length; index += 1) {
+      hash = (Math.imul(hash, 31) + messageId.charCodeAt(index)) | 0;
+    }
+    return Math.abs(hash) || 1;
   }
 
   public markAsRead(id: string) {

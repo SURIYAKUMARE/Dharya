@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { SUBJECTS_DATA, Subject, TopicExplanation } from '../data/curriculumData';
 import { StudyPlanTask, getStoredTasks, addStudyPlanTask, updateTaskStatus, deleteTask, PlanStatus } from '../data/plannerStorage';
 import { saveEvaluationRecord, calculateGrade, EvaluationRecord } from '../data/evaluationStorage';
@@ -72,6 +73,10 @@ export const StudyAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
+        // Keep the native chat screen mounted while Android is in the background so its
+        // Supabase realtime subscription can receive laptop messages and schedule a local alert.
+        // Browser sessions still lock immediately when hidden.
+        if (Capacitor.isNativePlatform()) return;
         setIsChatAuthenticated(false);
         try {
           sessionStorage.removeItem('study_chat_auth');

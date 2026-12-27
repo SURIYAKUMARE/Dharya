@@ -324,6 +324,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
 
   // ── AI SMART NOTIFICATIONS SYSTEM (Never exposes raw message text) ──
   const [showNotificationCenter, setShowNotificationCenter] = useState<boolean>(false);
+  const pendingNotificationMessageRef = useRef<{ chatId: string; messageId: string } | null>(null);
   const [unreadNotifCount, setUnreadNotifCount] = useState<number>(() =>
     smartNotificationService.getUnreadCount()
   );
@@ -2812,6 +2813,58 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
       showToast('Quoted message not found in visible conversation', 'info');
     }
   };
+
+  const openNotification = (notification: SmartNotification) => {
+    const chatId = notification.chatId || activeChatId;
+    if (notification.messageId) {
+      pendingNotificationMessageRef.current = { chatId, messageId: notification.messageId };
+    }
+
+    if (chatId !== activeChatId) {
+      handleSelectConversation(chatId);
+    } else {
+      setActiveMainView('chat');
+      setMobileView('conversation');
+    }
+  };
+
+  // Notification taps from the notification center and desktop alert both open the message.
+  useEffect(() => {
+    const openFromDesktopNotification = (event: Event) => {
+      const notification = (event as CustomEvent<SmartNotification>).detail;
+      if (!notification?.id) return;
+      smartNotificationService.markAsRead(notification.id);
+      openNotification(notification);
+    };
+
+    window.addEventListener('dharya_open_notification', openFromDesktopNotification);
+    return () => window.removeEventListener('dharya_open_notification', openFromDesktopNotification);
+  }, [activeChatId, handleSelectConversation]);
+
+  // Wait for the selected conversation to load and render before scrolling to its message.
+  useEffect(() => {
+    const pending = pendingNotificationMessageRef.current;
+    if (!pending || pending.chatId !== activeChatId || activeMainView !== 'chat') return;
+
+    let attempts = 0;
+    let timer = 0;
+    const revealMessage = () => {
+      if (pendingNotificationMessageRef.current?.messageId !== pending.messageId) return;
+
+      const target = document.getElementById(`msg-${pending.messageId}`);
+      if (target) {
+        pendingNotificationMessageRef.current = null;
+        jumpToMessage(pending.messageId);
+        return;
+      }
+
+      if (attempts++ < 30) timer = window.setTimeout(revealMessage, 100);
+      else pendingNotificationMessageRef.current = null;
+    };
+
+    timer = window.setTimeout(revealMessage, 100);
+    return () => window.clearTimeout(timer);
+  }, [activeChatId, activeMainView, messages]);
 
   // Copy Single Message Text to Clipboard
   const handleCopyMessage = (msg: ExtendedChatMessage) => {
@@ -7174,11 +7227,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
       <NotificationCenterModal
         isOpen={showNotificationCenter}
         onClose={() => setShowNotificationCenter(false)}
-        onSelectNotification={(notif) => {
-          if (notif.chatId && notif.chatId !== activeChatId) {
-            handleSelectConversation(notif.chatId);
-          }
-        }}
+        onSelectNotification={openNotification}
         isDark={isDark}
       />
     </div>

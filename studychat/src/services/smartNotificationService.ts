@@ -373,6 +373,7 @@ class SmartNotificationService {
       desktopAlert.onclick = () => {
         this.markAsRead(notif.id);
         window.focus();
+        window.dispatchEvent(new CustomEvent('dharya_open_notification', { detail: notif }));
         desktopAlert.close();
       };
     } catch (e) {

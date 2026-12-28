@@ -132,7 +132,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
     setPushBusy(true);
     try {
       if (pushStatus?.enabled) {
-        await pushNotificationService.disablePush();
+        await pushNotificationService.disablePush(true);
         const st = await pushNotificationService.getStatus();
         setPushStatus(st);
         smartNotificationService.updateSettings({ browserPushEnabled: false });
@@ -175,7 +175,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 )}
               </div>
               <p className={`text-[11px] ${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                AI Privacy Protected ♡
+                ENGHUB 1.0.2
               </p>
             </div>
           </div>
@@ -398,7 +398,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                   Background Push Notifications
                 </div>
                 <p className={`${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                  Receive private alerts (&quot;You have a new notification.&quot;) for messages, calls, missed calls, and reactions even when the app is closed.
+                  {pushStatus?.enabled ? 'This device is registered for private message alerts.' : 'Allow notifications to receive private message alerts when ENGHUB is in the background.'}
                 </p>
                 {pushStatus?.reason && !pushStatus.enabled && (
                   <p className="text-[11px] text-amber-600 dark:text-amber-400 pt-0.5">
@@ -415,7 +415,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                     : 'bg-[#16852D] text-white hover:opacity-90'
                 }`}
               >
-                {pushBusy ? 'Saving...' : pushStatus?.enabled ? 'Enabled ✓' : 'Enable'}
+                {pushBusy ? 'Connecting...' : pushStatus?.enabled ? 'Enabled ✓' : 'Enable'}
               </button>
             </div>
 

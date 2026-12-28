@@ -54,7 +54,10 @@ jobs:
         env:
           FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$FIREBASE_GOOGLE_SERVICES_JSON" ]; then
+          if [ -z "$FIREBASE_GOOGLE_SERVICES_JSON" ]; then
+            echo "::error::Missing Firebase configuration"
+            exit 1
+          else
             printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" > studychat/android/app/google-services.json
           fi
       - name: Ensure Gradlew Permissions
@@ -71,6 +74,8 @@ jobs:
         run: |
           mkdir -p apk-output
           cp studychat/android/app/build/outputs/apk/debug/app-debug.apk apk-output/ENGHUB.apk
+          unzip -p apk-output/ENGHUB.apk assets/capacitor.plugins.json | grep -F "PushNotificationsPlugin"
+          unzip -p apk-output/ENGHUB.apk assets/public/index.html | grep -F "Background Push Notifications" > /dev/null
           echo "APK successfully built: $(ls -lh apk-output/ENGHUB.apk)"
 
       - name: Upload APK as Workflow Artifact
@@ -84,8 +89,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/master'
         with:
-          tag_name: v1.0.1-apk
-          name: ENGHUB Android App (v1.0.1)
+          tag_name: v1.0.2-apk
+          name: ENGHUB Android App (v1.0.2)
           body: |
             ## 📱 ENGHUB — Official Android App
             

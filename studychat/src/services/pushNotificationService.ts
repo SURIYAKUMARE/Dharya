@@ -49,6 +49,8 @@ function getPlatform(): PushPlatform {
 }
 
 class PushNotificationService {
+  private completeRegistration: ((reason: string) => void) | null = null;
+  private pending: Promise<PushStatus> | null = null;
   private nativeListenersAttached = false;
   private activeUser: PushUserId | null = null;
   private statusListeners: Set<() => void> = new Set();
@@ -187,6 +189,10 @@ class PushNotificationService {
         console.warn('[push] register_push_token error:', error.message);
         return false;
       }
+      if (this.activeUser !== userId) {
+        if (!this.activeUser) await supabase.rpc('unregister_push_token', { p_token: token });
+        return false;
+      }
       this.setStoredToken(token);
       return true;
     } catch (err) {
@@ -199,11 +205,16 @@ class PushNotificationService {
    * Request permission and register this device (Android FCM or Web Push) for the given user.
    */
   public async enablePush(userId: PushUserId): Promise<PushStatus> {
+    if (this.pending && this.activeUser === userId) return this.pending;
     this.activeUser = userId;
+    localStorage.removeItem('enghub_push_off');
     const platform = getPlatform();
 
     if (platform === 'android') {
-      return this.enableAndroidPush(userId);
+      const pending = this.enableAndroidPush(userId);
+      this.pending = pending;
+      try { return await pending; }
+      finally { if (this.pending === pending) this.pending = null; }
     }
     return this.enableWebPush(userId);
   }
@@ -219,7 +230,7 @@ class PushNotificationService {
           name: 'Notifications',
           description: 'General private notifications',
           importance: 4, // HIGH
-          visibility: -1, // SECRET (private on lock screen)
+          visibility: 0, // PRIVATE
           sound: 'default',
           vibration: true,
         }),
@@ -228,7 +239,7 @@ class PushNotificationService {
           name: 'Urgent Alerts',
           description: 'High-priority incoming alerts',
           importance: 5, // MAX
-          visibility: -1, // SECRET
+          visibility: 0, // PRIVATE
           sound: 'default',
           vibration: true,
         }),
@@ -246,34 +257,40 @@ class PushNotificationService {
           enabled: false,
           permission: 'denied',
           token: null,
-          reason: 'Notification permission was denied in Android settings.',
+          reason: 'Open Android Settings → Apps → ENGHUB → Notifications, allow notifications, then tap Enable.',
         };
       }
 
+      if (this.activeUser !== userId) return this.getStatus();
       if (!this.nativeListenersAttached) {
-        this.nativeListenersAttached = true;
-
-        await PushNotifications.addListener('registration', async (tokenData) => {
-          const targetUser = this.activeUser || userId;
-          if (tokenData?.value && targetUser) {
-            await this.saveTokenToSupabase(tokenData.value, targetUser, 'android', null);
+        await PushNotifications.addListener('registration', async ({ value }) => {
+          const owner = this.activeUser;
+          if (!owner || !value) return;
+          const complete = this.completeRegistration;
+          const saved = await this.saveTokenToSupabase(value, owner, 'android', null);
+          if (owner === this.activeUser) {
+            complete?.(saved ? '' : 'Could not save this phone. Check your connection and tap Enable again.');
           }
         });
-
-        await PushNotifications.addListener('registrationError', (err) => {
-          console.warn('[push] Android FCM registration error:', err);
+        await PushNotifications.addListener('registrationError', () => {
+          this.completeRegistration?.('Firebase registration failed. Check Google Play services and retry.');
         });
-
-        await PushNotifications.addListener('pushNotificationReceived', () => {
-          // App is already open in foreground; in-app UI handles it.
-        });
-
-        await PushNotifications.addListener('pushNotificationActionPerformed', () => {
-          // Opening the app brings the user to the disguised landing/login flow cleanly.
-        });
+        this.nativeListenersAttached = true;
       }
 
-      await PushNotifications.register();
+      const reason = await new Promise<string>((resolve) => {
+        const finish = (message: string) => {
+          clearTimeout(timer);
+          if (this.completeRegistration === finish) this.completeRegistration = null;
+          resolve(message);
+        };
+        const timer = setTimeout(() => finish('Registration timed out. Check your connection and retry.'), 20000);
+        this.completeRegistration = finish;
+        void PushNotifications.register().catch(() => finish('Firebase could not register this phone. Retry.'));
+      });
+      if (reason) {
+        return { supported: true, platform: 'android', enabled: false, permission: 'granted', token: null, reason };
+      }
       return this.getStatus();
     } catch (err) {
       console.warn('[push] enableAndroidPush failed:', err);
@@ -365,7 +382,9 @@ class PushNotificationService {
     try {
       const status = await this.getStatus();
       if (!status.supported) return;
-      if (status.permission === 'granted' && (this.isPreferenceEnabled() || status.platform === 'android')) {
+      if (localStorage.getItem('enghub_push_off') === '1') return;
+      if ((status.platform === 'android' && status.permission !== 'denied') ||
+          (status.permission === 'granted' && this.isPreferenceEnabled())) {
         await this.enablePush(userId);
       }
     } catch {}
@@ -374,7 +393,10 @@ class PushNotificationService {
   /**
    * Unregisters the current device from Supabase (called on logout or when user disables push).
    */
-  public async disablePush(): Promise<void> {
+  public async disablePush(manual = false): Promise<void> {
+    if (manual) localStorage.setItem('enghub_push_off', '1');
+    this.activeUser = null;
+    this.completeRegistration?.('Registration cancelled.');
     const token = this.getStoredToken();
     try {
       if (getPlatform() === 'web' && 'serviceWorker' in navigator) {

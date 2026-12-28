@@ -175,7 +175,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 )}
               </div>
               <p className={`text-[11px] ${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                ENGHUB 1.0.2
+                ENGHUB 1.0.3
               </p>
             </div>
           </div>

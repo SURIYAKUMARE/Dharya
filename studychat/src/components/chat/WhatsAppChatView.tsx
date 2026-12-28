@@ -1,3 +1,4 @@
+import { uploadAttachment, normalizeAttachment } from '../../services/chatMedia';
 import { confirmDelivery } from '../../services/deliveryService';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useStudyApp } from '../../context/StudyAppContext';
@@ -117,6 +118,7 @@ import { DHARYA_LOGO_DATA_URI } from '../../assets/dharyaLogoDataUri';
 export interface PendingMediaItem {
   id: string;
   file?: File;
+  uploadedUrl?: string;
   type: 'image' | 'video';
   url: string;
   thumbnailUrl: string;
@@ -1051,17 +1053,17 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     // The pending local copy is sending; remote copies represent accepted messages.
     const outgoing: ExtendedChatMessage = { ...sentMsg, status: 'sent' };
     try { chatBroadcastRef.current?.postMessage({ type: 'new_message', payload: outgoing }); } catch {}
-    const attempts: Promise<boolean>[] = [
-      crossDeviceSync.publish('new_message', outgoing),
-      saveRemoteMessage(outgoing, chatId),
-    ];
+    const attachment = outgoing.mediaUrl?.includes('/object/sign/enghub-chat/');
+    const saved = saveRemoteMessage(outgoing, chatId);
+    const attempts: Promise<boolean>[] = [saved];
+    if (!attachment) attempts.push(crossDeviceSync.publish('new_message', outgoing));
     const channel = channelRef.current;
     if (channel) {
       attempts.push(Promise.resolve().then(() => channel.send({
         type: 'broadcast', event: 'new_message', payload: outgoing,
       })).then(result => result === 'ok'));
     }
-    const success = await confirmDelivery(attempts);
+    const success = await confirmDelivery(attachment ? [saved] : attempts, attachment ? 30000 : 12000);
     const update = (messages: ExtendedChatMessage[]): ExtendedChatMessage[] => messages.map(m =>
       m.id === msg.id && m.status === 'sending'
         ? { ...m, status: success ? 'sent' : 'failed' } : m);
@@ -2153,7 +2155,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     const newItems: PendingMediaItem[] = [];
 
     for (let idx = 0; idx < files.length; idx++) {
-      const file = files[idx];
+      const file = normalizeAttachment(files[idx]);
       const isVideo = file.type.startsWith('video/');
       const isImage = file.type.startsWith('image/');
 
@@ -2176,41 +2178,8 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
       const itemId = `pending_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
 
       if (isImage) {
-        try {
-          const compressed = await compressImageClientSide(
-            file,
-            isHdSelected ? 1920 : 1280,
-            isHdSelected ? 1080 : 720,
-            0.85
-          );
-          newItems.push({
-            id: itemId,
-            file,
-            type: 'image',
-            url: compressed.dataUrl,
-            thumbnailUrl: compressed.dataUrl,
-            fileName: file.name,
-            fileSizeKb: sizeKb,
-          });
-        } catch {
-          const dataUrl = await new Promise<string>((resolve) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result as string);
-            reader.onerror = () => resolve('');
-            reader.readAsDataURL(file);
-          });
-          if (dataUrl) {
-            newItems.push({
-              id: itemId,
-              file,
-              type: 'image',
-              url: dataUrl,
-              thumbnailUrl: dataUrl,
-              fileName: file.name,
-              fileSizeKb: sizeKb,
-            });
-          }
-        }
+        const url = URL.createObjectURL(file);
+        newItems.push({id:itemId, file, type:'image', url, thumbnailUrl:url, fileName:file.name, fileSizeKb:sizeKb});
       } else {
         // Video processing
         const objectUrl = URL.createObjectURL(file);
@@ -2221,7 +2190,8 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           tempVideo.muted = true;
           tempVideo.playsInline = true;
 
-          let durStr = '0:15';
+          let durStr = '';
+          const fallback = window.setTimeout(() => resolve({thumb:'', durationStr:durStr}), 4000);
           tempVideo.onloadedmetadata = () => {
             const secs = Math.round(tempVideo.duration) || 0;
             const mins = Math.floor(secs / 60);
@@ -2234,40 +2204,29 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
             let thumbUrl = '';
             try {
               const canvas = document.createElement('canvas');
-              canvas.width = Math.min(640, tempVideo.videoWidth || 640);
-              canvas.height = Math.min(360, tempVideo.videoHeight || 360);
+              canvas.width = Math.min(240, tempVideo.videoWidth || 240);
+              canvas.height = Math.round(canvas.width * (tempVideo.videoHeight || 180) / (tempVideo.videoWidth || 240));
               const ctx = canvas.getContext('2d');
               if (ctx) {
                 ctx.drawImage(tempVideo, 0, 0, canvas.width, canvas.height);
                 thumbUrl = canvas.toDataURL('image/jpeg', 0.8);
               }
             } catch {}
+            clearTimeout(fallback);
             resolve({ thumb: thumbUrl, durationStr: durStr });
           };
 
           tempVideo.onerror = () => {
-            resolve({ thumb: '', durationStr: '0:15' });
+            clearTimeout(fallback);
+            resolve({ thumb: '', durationStr: durStr });
           };
         });
-
-        // Convert video to Data URL if <= 25MB for fail-safe transmission
-        let videoDataUrl = objectUrl;
-        if (file.size <= 25 * 1024 * 1024) {
-          try {
-            videoDataUrl = await new Promise<string>((resolve) => {
-              const r = new FileReader();
-              r.onload = () => resolve(r.result as string);
-              r.onerror = () => resolve(objectUrl);
-              r.readAsDataURL(file);
-            });
-          } catch {}
-        }
 
         newItems.push({
           id: itemId,
           file,
           type: 'video',
-          url: videoDataUrl,
+          url: objectUrl,
           thumbnailUrl: thumb,
           fileName: file.name,
           fileSizeKb: sizeKb,
@@ -2286,6 +2245,9 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
 
   // Remove individual photo or video from preview strip before sending
   const handleRemovePendingMedia = (idToRemove: string) => {
+    if (isUploadingMedia) return;
+    const removed = pendingMediaList.find(item => item.id === idToRemove);
+    if (removed?.url.startsWith('blob:')) URL.revokeObjectURL(removed.url);
     setPendingMediaList((prev) => {
       const next = prev.filter((item) => item.id !== idToRemove);
       if (next.length === 0) {
@@ -2978,142 +2940,70 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
 
   // Send Photos or Videos (Supports multiple photos / videos with progress & permanent delivery)
   const handleSendMedia = async () => {
-    if (pendingMediaList.length === 0) return;
-
+    if (!pendingMediaList.length || isUploadingMedia) return;
     setIsUploadingMedia(true);
-    setUploadProgressPct(15);
-
-    const total = pendingMediaList.length;
-
-    // If multiple photos are selected, bundle them into a single authentic WhatsApp album collage
-    if (total > 1 && pendingMediaList.every((it) => it.type === 'image')) {
-      const uploadedUrls: string[] = [];
-      for (let i = 0; i < total; i++) {
-        const item = pendingMediaList[i];
-        let finalMediaUrl = item.url;
-        const cleanName = `${Date.now()}_${(item.fileName || 'photo.jpg').replace(/[^a-zA-Z0-9.-]/g, '_')}`;
-        if (item.file) {
-          try {
-            const uploadRes = await crossDeviceSync.uploadMediaAndBroadcast(item.file, cleanName, {
-              id: `msg-album-${Date.now()}-${i}`,
-              sender: currentUser,
-              timestamp: Date.now() + i,
-            });
-            if (uploadRes.cdnUrl) finalMediaUrl = uploadRes.cdnUrl;
-          } catch (e) {
-            console.warn('[handleSendMedia] Album upload fallback:', e);
+    setUploadProgressPct(0);
+    const batch = [...pendingMediaList];
+    try {
+      // Finish uploads before sending any messages so retries never duplicate a partial batch.
+      const urls: string[] = [];
+      for (const [i, item] of batch.entries()) {
+        if (!item.file) throw new Error('Select the file again.');
+        let file = item.file;
+        if (!item.uploadedUrl && item.type === 'image' && ['image/jpeg','image/png','image/webp'].includes(file.type)) {
+          const max = isHdSelected ? 1920 : 1280;
+          const result = await compressImageClientSide(file, max, max, isHdSelected ? 0.92 : 0.85).catch(() => null);
+          if (result?.blob.size && result.blob.size < file.size) {
+            file = new File([result.blob], file.name, {type: result.blob.type});
           }
         }
-        uploadedUrls.push(finalMediaUrl);
-        setUploadProgressPct(Math.round(((i + 1) / total) * 90));
+        const url = item.uploadedUrl || await uploadAttachment(file);
+        urls.push(url);
+        setPendingMediaList(prev => prev.map(p => p.id === item.id ? {...p, uploadedUrl:url} : p));
+        setUploadProgressPct(Math.round(90 * (i + 1) / batch.length));
       }
-
-      const albumMsg: ExtendedChatMessage = {
-        id: `msg-img-album-${Date.now()}`,
-        sender: currentUser,
-        text: mediaCaption.trim() || 'Photo',
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        timestamp: Date.now(),
-        read: false,
-        status: 'sent',
-        type: 'image',
-        mediaUrl: uploadedUrls[0],
-        thumbnailUrl: uploadedUrls[0],
-        mediaUrls: uploadedUrls,
-        isHd: isHdSelected,
-        isViewOnce: isViewOnceSelected,
-        isOpened: false,
-        replyTo: replyingToMessage
-          ? {
-              id: replyingToMessage.id,
-              sender: replyingToMessage.sender,
-              text: replyingToMessage.text || replyingToMessage.type || 'Media',
-            }
-          : undefined,
-      };
-
-      await dispatchSendMessage(albumMsg);
-    } else {
-      for (let i = 0; i < total; i++) {
-      const item = pendingMediaList[i];
-      let finalMediaUrl = item.url;
-      const isVideo = item.type === 'video';
-      const cleanName = `${Date.now()}_${(item.fileName || (isVideo ? 'video.mp4' : 'photo.jpg')).replace(/[^a-zA-Z0-9.-]/g, '_')}`;
-
-      // Upload photo/video to CDN so it is instantly viewable on the other device
-      if (item.file) {
-        try {
-          const uploadRes = await crossDeviceSync.uploadMediaAndBroadcast(
-            item.file,
-            cleanName,
-            {
-              id: `msg-${isVideo ? 'vid' : 'img'}-${Date.now()}-${i}`,
-              sender: currentUser,
-              text: i === 0 && mediaCaption.trim() ? mediaCaption.trim() : isVideo ? 'Video' : 'Photo',
-              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              timestamp: Date.now() + i,
-              type: item.type,
-              duration: item.duration,
-              isHd: isHdSelected,
-              fileSizeKb: item.fileSizeKb,
-              documentName: item.fileName,
-            }
-          );
-          if (uploadRes.cdnUrl) {
-            finalMediaUrl = uploadRes.cdnUrl;
-          }
-        } catch (e) {
-          console.warn('[handleSendMedia] Cross-device CDN upload fallback:', e);
-        }
+      const album = batch.length > 1 && batch.every(item => item.type === 'image');
+      for (const [i, item] of batch.entries()) {
+        const video = item.type === 'video';
+        const timestamp = Date.now();
+        await dispatchSendMessage({
+          id: 'msg-' + item.id,
+          chatId: activeChatId,
+          sender: currentUser,
+          text: (i === 0 && mediaCaption.trim()) || (video ? 'Video' : 'Photo'),
+          time: new Date(timestamp).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),
+          timestamp, read: false, status: 'sending', type: item.type,
+          mediaUrl: urls[i], mediaUrls: album ? urls : undefined,
+          thumbnailUrl: video ? item.thumbnailUrl || undefined : undefined,
+          duration: item.duration, isHd: isHdSelected, isViewOnce: isViewOnceSelected,
+          isOpened: false, fileSizeKb: item.fileSizeKb, documentName: item.fileName,
+          replyTo: replyingToMessage ? {
+            id: replyingToMessage.id, sender: replyingToMessage.sender,
+            text: replyingToMessage.text || replyingToMessage.type || 'Media',
+          } : undefined,
+        });
+        if (album) break;
       }
-
-      setUploadProgressPct(Math.round(((i + 1) / total) * 90));
-
-      const newMsg: ExtendedChatMessage = {
-        id: `msg-${isVideo ? 'vid' : 'img'}-${Date.now()}-${i}`,
-        sender: currentUser,
-        text: i === 0 && mediaCaption.trim()
-          ? mediaCaption.trim()
-          : isVideo
-          ? 'Video'
-          : isHdSelected
-          ? 'High Definition Photo'
-          : 'Photo',
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        timestamp: Date.now() + i,
-        read: false,
-        status: 'sent',
-        type: item.type,
-        mediaUrl: finalMediaUrl,
-        thumbnailUrl: item.thumbnailUrl || finalMediaUrl,
-        duration: item.duration,
-        isHd: isHdSelected,
-        isViewOnce: isViewOnceSelected,
-        isOpened: false,
-        fileSizeKb: item.fileSizeKb,
-        documentName: item.fileName,
-        replyTo: replyingToMessage
-          ? {
-              id: replyingToMessage.id,
-              sender: replyingToMessage.sender,
-              text: replyingToMessage.text || replyingToMessage.type || 'Media',
-            }
-          : undefined,
-      };
-
-      await dispatchSendMessage(newMsg);
-      }
+      setUploadProgressPct(100);
+      clearMediaPreview();
+      setMediaCaption('');
+      setIsHdSelected(false);
+      setIsViewOnceSelected(false);
+      setReplyingToMessage(null);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Upload failed. Please retry.');
+    } finally {
+      setIsUploadingMedia(false);
     }
+  };
 
-    setUploadProgressPct(100);
-    setIsUploadingMedia(false);
+  const clearMediaPreview = () => {
+    pendingMediaList.forEach(item => {
+      if (item.url.startsWith('blob:')) URL.revokeObjectURL(item.url);
+    });
     setMediaModalOpen(false);
     setPendingMediaList([]);
     setActiveMediaIndex(0);
-    setMediaCaption('');
-    setIsHdSelected(false);
-    setIsViewOnceSelected(false);
-    setReplyingToMessage(null);
   };
 
   // Open media in Fullscreen Lightbox / Media Viewer
@@ -5543,7 +5433,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                 {!(editingMessage ? editText.trim() : inputText.trim()) && (
                   <button
                     type="button"
-                    onClick={() => cameraInputRef.current?.click()}
+                    disabled={isUploadingMedia} onClick={() => cameraInputRef.current?.click()}
                     className={`p-1.5 rounded-full transition-colors ${
                       isDark ? 'text-[#8696a0] hover:text-[#d1d7db]' : 'text-[#54656f] hover:text-[#111b21]'
                     }`}
@@ -5668,11 +5558,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                     </div>
 
                     <button
-                      onClick={() => {
-                        setMediaModalOpen(false);
-                        setPendingMediaList([]);
-                        setActiveMediaIndex(0);
-                      }}
+                      disabled={isUploadingMedia} onClick={clearMediaPreview}
                       className="p-1 rounded-full text-[#8696a0] hover:text-white"
                       title="Close"
                     >
@@ -5746,7 +5632,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                     {/* Add More Photos Button */}
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isUploadingMedia} onClick={() => fileInputRef.current?.click()}
                       className="w-14 h-14 rounded-xl border-2 border-dashed border-[#2a3942] hover:border-[#00a884] text-[#8696a0] hover:text-[#00a884] flex flex-col items-center justify-center shrink-0 transition-colors"
                       title="Select more photos"
                     >
@@ -5784,7 +5670,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => fileInputRef.current?.click()}
+                          disabled={isUploadingMedia} onClick={() => fileInputRef.current?.click()}
                           className="text-xs text-emerald-400 hover:text-emerald-300 font-medium flex items-center gap-1"
                         >
                           <ImageIcon className="w-3.5 h-3.5" />
@@ -5793,7 +5679,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                         <span className="text-[#8696a0] text-xs">•</span>
                         <button
                           type="button"
-                          onClick={() => cameraInputRef.current?.click()}
+                          disabled={isUploadingMedia} onClick={() => cameraInputRef.current?.click()}
                           className="text-xs text-emerald-400 hover:text-emerald-300 font-medium flex items-center gap-1"
                         >
                           <Camera className="w-3.5 h-3.5" />
@@ -5804,11 +5690,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                       <div className="flex gap-2">
                         <button
                           type="button"
-                          onClick={() => {
-                            setMediaModalOpen(false);
-                            setPendingMediaList([]);
-                            setActiveMediaIndex(0);
-                          }}
+                          disabled={isUploadingMedia} onClick={clearMediaPreview}
                           className="px-4 py-2 rounded-xl bg-white/5 text-xs text-[#8696a0] hover:text-white"
                         >
                           Cancel

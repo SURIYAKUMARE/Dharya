@@ -295,7 +295,7 @@ class CrossDeviceSyncService {
     try {
       if (!Array.isArray(messages) || messages.length === 0) return false;
       return this.publish('sync_history_bundle', {
-        messages: messages.slice(-100),
+        messages: messages.filter(m => !m.mediaUrl?.includes('/object/sign/enghub-chat/')).slice(-100),
         deviceId: this.getDeviceId(),
       });
     } catch (err) {
@@ -313,26 +313,6 @@ class CrossDeviceSyncService {
 
   public async fetchHistoryBundle(): Promise<any[]> {
     return [];
-  }
-
-  /**
-   * Upload media and broadcast with data URL fallback for cross-device viewability
-   */
-  public async uploadMediaAndBroadcast(file: File, _cleanName: string, _meta: any): Promise<{ cdnUrl?: string }> {
-    return new Promise((resolve) => {
-      try {
-        const reader = new FileReader();
-        reader.onload = () => {
-          resolve({ cdnUrl: reader.result as string });
-        };
-        reader.onerror = () => {
-          resolve({});
-        };
-        reader.readAsDataURL(file);
-      } catch {
-        resolve({});
-      }
-    });
   }
 
   public destroy() {

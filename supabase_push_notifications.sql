@@ -86,6 +86,7 @@ as $$
 declare
   v_url    text := 'https://xnkmbmhtwtnndyuzmuay.supabase.co/functions/v1/push-notify';
 
+  v_anon   text := 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhua21ibWh0d3RubmR5dXptdWF5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgyNzU2NDksImV4cCI6MjEwMzg1MTY0OX0.ThzeYAEvAH_Xg0bH1FmJCKdKx16yeKTpNnFG6PqADzA';
   v_secret text;
   v_body   jsonb;
 begin
@@ -121,6 +122,7 @@ begin
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
 
+        'Authorization', 'Bearer ' || v_anon,
         'x-webhook-secret', v_secret
       ),
       timeout_milliseconds := 5000

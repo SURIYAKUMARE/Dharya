@@ -68,17 +68,58 @@ jobs:
       - name: Build APK with Gradle
         run: |
           cd studychat/android
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon --stacktrace
 
-      - name: Collect Generated APK
+      - name: Check packaged app
         run: |
+          apk=studychat/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -p "$apk" assets/capacitor.plugins.json | grep -F "PushNotificationsPlugin"
+          unzip -p "$apk" assets/public/index.html | grep -F "Background Push Notifications" > /dev/null
+
+      - name: Verify update compatibility and sign with the original key
+        id: sign
+        if: github.ref == 'refs/heads/master'
+        env:
+          STORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/build-tools/36.0.0"
+          apk=studychat/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          info=$("$sdk/aapt" dump badging "$apk")
+          grep -q "^package: name='com.dhanya.navigation' " <<< "$info"
+          code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" <<< "$info")
+          version=$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" <<< "$info")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # The original GitHub release used a temporary runner key. Never substitute a new key.
+          expected=d179946b39fa6a6f9f6ab2fe04fdf2bf8bdc3991022bc75e218cd0f275d36b8d
+          fingerprint() {
+            "$sdk/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+          }
+          previous="$RUNNER_TEMP/previous.apk"
+          curl -fsSL --retry 3 https://github.com/SURIYAKUMARE/Dharya/releases/latest/download/ENGHUB.apk -o "$previous"
+          [[ "$(fingerprint "$previous")" == "$expected" ]]
+          oldcode=$("$sdk/aapt" dump badging "$previous" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
+          [[ "$oldcode" =~ ^[0-9]+$ && "$code" -gt "$oldcode" ]]
+          if [[ -z "$STORE_B64" ]]; then
+            echo "::warning::Original ENGHUB signing key unavailable. Build checked, APK publication skipped to protect existing installs."
+            echo "No update published. Keep the installed app and its data." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          umask 077
+          store=$(mktemp "$RUNNER_TEMP/enghub.XXXXXX")
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$STORE_B64" | base64 --decode > "$store"
           mkdir -p apk-output
-          cp studychat/android/app/build/outputs/apk/debug/app-debug.apk apk-output/ENGHUB.apk
-          unzip -p apk-output/ENGHUB.apk assets/capacitor.plugins.json | grep -F "PushNotificationsPlugin"
-          unzip -p apk-output/ENGHUB.apk assets/public/index.html | grep -F "Background Push Notifications" > /dev/null
-          echo "APK successfully built: $(ls -lh apk-output/ENGHUB.apk)"
+          "$sdk/apksigner" sign --ks "$store" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out apk-output/ENGHUB.apk "$apk"
+          [[ "$(fingerprint apk-output/ENGHUB.apk)" == "$expected" ]] || { echo "::error::Signing key differs from ENGHUB 1.0.3"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "verified=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK as Workflow Artifact
+        if: steps.sign.outputs.verified == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ENGHUB-APK
@@ -87,10 +128,10 @@ jobs:
 
       - name: Publish GitHub Release with APK
         uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/master'
+        if: steps.sign.outputs.verified == 'true'
         with:
-          tag_name: v1.0.3-apk
-          name: ENGHUB Android App (v1.0.3)
+          tag_name: v${{ steps.sign.outputs.version }}-apk
+          name: ENGHUB Android App (v${{ steps.sign.outputs.version }})
           body: |
             ## 📱 ENGHUB — Official Android App
             

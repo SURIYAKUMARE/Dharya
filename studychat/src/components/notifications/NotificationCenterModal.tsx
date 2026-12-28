@@ -10,7 +10,6 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { Capacitor } from '@capacitor/core';
 import {
   Bell,
   BellRing,
@@ -41,6 +40,8 @@ import {
   NotificationCategory,
   NotificationSettings,
 } from '../../services/smartNotificationService';
+import { pushNotificationService, PushStatus } from '../../services/pushNotificationService';
+import { useStudyApp } from '../../context/StudyAppContext';
 
 interface NotificationCenterModalProps {
   isOpen: boolean;
@@ -55,21 +56,37 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   onSelectNotification,
   isDark = false,
 }) => {
+  const { student } = useStudyApp();
+  const currentUser: 'surya' | 'sadhana' = student?.username === 'sadhana' ? 'sadhana' : 'surya';
   const [notifications, setNotifications] = useState<SmartNotification[]>(() =>
     smartNotificationService.getNotifications()
   );
   const [settings, setSettings] = useState<NotificationSettings>(() =>
     smartNotificationService.getSettings()
   );
+  const [pushStatus, setPushStatus] = useState<PushStatus | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<'notifications' | 'settings'>('notifications');
 
-  // Subscribe to real-time notification changes
+  // Subscribe to real-time notification changes and push status
   useEffect(() => {
+    const refreshPush = () => {
+      void pushNotificationService.getStatus().then((st) => {
+        setPushStatus(st);
+        smartNotificationService.updateSettings({ browserPushEnabled: st.enabled });
+      });
+    };
+    refreshPush();
+
     const unsub = smartNotificationService.subscribe(() => {
       setNotifications(smartNotificationService.getNotifications());
       setSettings(smartNotificationService.getSettings());
     });
-    return unsub;
+    const unsubPush = pushNotificationService.subscribe(refreshPush);
+    return () => {
+      unsub();
+      unsubPush();
+    };
   }, []);
 
   if (!isOpen) return null;
@@ -110,18 +127,28 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
     return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
   };
 
-  const handleRequestPush = async () => {
-    await smartNotificationService.requestNotificationPermission();
+  const handleTogglePush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    try {
+      if (pushStatus?.enabled) {
+        await pushNotificationService.disablePush();
+        const st = await pushNotificationService.getStatus();
+        setPushStatus(st);
+        smartNotificationService.updateSettings({ browserPushEnabled: false });
+      } else {
+        const st = await pushNotificationService.enablePush(currentUser);
+        setPushStatus(st);
+        smartNotificationService.updateSettings({ browserPushEnabled: st.enabled });
+      }
+    } finally {
+      setPushBusy(false);
+    }
   };
-
-  const pushSupported = Capacitor.isNativePlatform() || typeof Notification !== 'undefined';
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Notification center"
         className={`w-full max-w-md rounded-3xl shadow-2xl flex flex-col max-h-[85vh] overflow-hidden border transition-all ${
           isDark
             ? 'bg-[#1f2c34] text-[#e9edef] border-[#2a3942]'
@@ -148,7 +175,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 )}
               </div>
               <p className={`text-[11px] ${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                Privacy safe alerts ♡
+                AI Privacy Protected ♡
               </p>
             </div>
           </div>
@@ -203,17 +230,12 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 <div className="space-y-1">
                   <h4 className="font-bold text-sm">No new notifications</h4>
                   <p className={`text-xs max-w-xs mx-auto leading-relaxed ${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                    When messages arrive, Dharya creates privacy-safe alerts without saving or showing the original conversation text.
+                    When messages arrive, our AI summarizes them into private alerts so raw conversation text is never exposed on your screen.
                   </p>
                 </div>
               </div>
             ) : (
-              notifications.map((notif) => {
-                const hideDetails = settings.ultraPrivacyMode;
-                const displaySenderName = hideDetails || settings.hideSenderName ? 'Dharya' : notif.senderName;
-                const displaySmartTitle = hideDetails ? 'You have a new notification.' : notif.smartTitle;
-
-                return (
+              notifications.map((notif) => (
                 <div
                   key={notif.id}
                   onClick={() => {
@@ -237,14 +259,14 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                       isDark ? 'bg-[#233138]' : 'bg-white shadow-2xs border border-slate-100'
                     }`}
                   >
-                    {getCategoryIcon(hideDetails ? 'general' : notif.category)}
+                    {getCategoryIcon(notif.category)}
                   </div>
 
                   {/* Body Content */}
                   <div className="flex-1 min-w-0 pr-6">
                     <div className="flex items-center justify-between gap-1 mb-0.5">
                       <span className={`text-[12px] font-bold truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        {displaySenderName}
+                        {notif.senderName}
                       </span>
                       <span className={`text-[10px] shrink-0 ${isDark ? 'text-[#8696a0]' : 'text-slate-400'}`}>
                         {formatTime(notif.timestamp)}
@@ -253,7 +275,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
 
                     {/* Sanitized Smart Text (Never original text!) */}
                     <p className={`text-xs font-medium leading-snug ${isDark ? 'text-[#e9edef]' : 'text-slate-700'}`}>
-                      {displaySmartTitle}
+                      {notif.smartTitle}
                     </p>
 
                     <div className="flex items-center gap-1.5 mt-1.5">
@@ -279,8 +301,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
-                );
-              })
+              ))
             )}
           </div>
         ) : (
@@ -295,7 +316,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
               <div className="space-y-0.5 pr-3">
                 <div className="font-bold text-[13px] text-slate-900 dark:text-white flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-[#16852D]" />
-                  <span>Smart Summaries</span>
+                  <span>AI Smart Summaries</span>
                 </div>
                 <p className={`${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
                   Convert incoming text into privacy-safe intent summaries (e.g. &quot;You have an exam tomorrow&quot;) instead of showing original text.
@@ -351,7 +372,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                   Hide Sender Identity
                 </div>
                 <p className={`${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                  Display notifications simply as &quot;Dharya&quot; without showing who sent the message.
+                  Display notifications simply as &quot;Dhanya&quot; without showing who sent the message.
                 </p>
               </div>
               <input
@@ -366,7 +387,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
               />
             </div>
 
-            {/* 4. Browser Push Notifications */}
+            {/* 4. Background Push Notifications (Android FCM + Web Push) */}
             <div
               className={`p-3.5 rounded-2xl border flex items-center justify-between ${
                 isDark ? 'bg-[#182229] border-[#2a3942]' : 'bg-slate-50 border-slate-200/80'
@@ -374,25 +395,27 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
             >
               <div className="space-y-0.5 pr-3">
                 <div className="font-bold text-[13px] text-slate-900 dark:text-white">
-                  Phone &amp; Desktop Notifications
+                  Background Push Notifications
                 </div>
                 <p className={`${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                  Show privacy-safe message alerts on this phone or desktop while the app is running in the background.
+                  Receive private alerts (&quot;You have a new notification.&quot;) for messages, calls, missed calls, and reactions even when the app is closed.
                 </p>
+                {pushStatus?.reason && !pushStatus.enabled && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400 pt-0.5">
+                    {pushStatus.reason}
+                  </p>
+                )}
               </div>
               <button
-                onClick={handleRequestPush}
-                disabled={!pushSupported}
-                aria-label={settings.browserPushEnabled ? 'Message notifications enabled' : 'Enable message notifications'}
-                className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-colors shrink-0 ${
-                  settings.browserPushEnabled
+                onClick={handleTogglePush}
+                disabled={pushBusy}
+                className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-colors shrink-0 disabled:opacity-60 ${
+                  pushStatus?.enabled
                     ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
-                    : pushSupported
-                      ? 'bg-[#16852D] text-white hover:opacity-90'
-                      : 'bg-slate-200 text-slate-500 cursor-not-allowed dark:bg-slate-700 dark:text-slate-400'
+                    : 'bg-[#16852D] text-white hover:opacity-90'
                 }`}
               >
-                {settings.browserPushEnabled ? 'Enabled ✓' : pushSupported ? 'Enable' : 'Unavailable'}
+                {pushBusy ? 'Saving...' : pushStatus?.enabled ? 'Enabled ✓' : 'Enable'}
               </button>
             </div>
 

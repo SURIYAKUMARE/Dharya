@@ -4,3 +4,5 @@
 .gradle-build/
 android-build-tools/
 
+
+/studychat/android/app/google-services.json

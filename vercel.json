@@ -5,9 +5,19 @@
     {
       "src": "*.html",
       "use": "@vercel/static"
+    },
+    {
+      "src": "sw.js",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "manifest.json",
+      "use": "@vercel/static"
     }
   ],
   "routes": [
+    { "src": "/sw.js", "dest": "/sw.js", "headers": { "Cache-Control": "no-cache", "Service-Worker-Allowed": "/" } },
+    { "src": "/manifest.json", "dest": "/manifest.json" },
     { "src": "/gallery.html", "dest": "/gallery.html" },
     { "src": "/login.html", "dest": "/login.html" },
     { "src": "/engihub_logo.jpg", "dest": "/engihub_logo.jpg" },

@@ -1,3 +1,4 @@
+import { pushNotificationService } from '../services/pushNotificationService';
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { SUBJECTS_DATA, Subject, TopicExplanation } from '../data/curriculumData';
@@ -266,6 +267,7 @@ export const StudyAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     sessionStorage.setItem('study_student_profile', JSON.stringify(prof));
     localStorage.setItem('study_student_profile', JSON.stringify(prof));
     localStorage.setItem('studyportal_current_user', user);
+    void pushNotificationService.syncPushTokenIfEnabled(user);
     setAssessmentNotice(null);
     setActiveTab('chat');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -310,6 +312,7 @@ export const StudyAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const logoutChat = () => {
+    void pushNotificationService.disablePush();
     setIsChatAuthenticated(false);
     try {
       sessionStorage.removeItem('study_chat_auth');

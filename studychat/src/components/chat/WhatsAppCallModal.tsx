@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { crossDeviceSync } from '../../services/crossDeviceSyncService';
+import { pushNotificationService } from '../../services/pushNotificationService';
 import {
   Phone,
   PhoneOff,
@@ -496,6 +497,7 @@ export const WhatsAppCallModal: React.FC<WhatsAppCallModalProps> = ({
             timestamp: Date.now(),
           };
           sendSignal('call_offer', offerPayload);
+          pushNotificationService?.notifyCall?.('call', currentUser, partnerUser, callIdRef.current);
           offerRetryRef.current = window.setInterval(() => {
             if (!isCleaningUpRef.current && !answerAppliedRef.current) sendSignal('call_offer', offerPayload);
           }, 3000);
@@ -742,6 +744,10 @@ export const WhatsAppCallModal: React.FC<WhatsAppCallModalProps> = ({
       recipient: partnerUser,
       durationSecs: finalDuration,
     });
+
+    if (!isIncoming && (isMissed || (!answerAppliedRef.current && finalDuration === 0))) {
+      pushNotificationService?.notifyCall?.('missed_call', currentUser, partnerUser, callIdRef.current);
+    }
 
     setTimeout(() => {
       closeCall(finalDuration, isMissed ? 'missed' : 'completed');

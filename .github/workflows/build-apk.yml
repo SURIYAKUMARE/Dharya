@@ -50,6 +50,13 @@ jobs:
           cd studychat
           npx cap sync android
 
+      - name: Configure Firebase Android
+        env:
+          FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$FIREBASE_GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" > studychat/android/app/google-services.json
+          fi
       - name: Ensure Gradlew Permissions
         run: |
           chmod +x studychat/android/gradlew

@@ -969,10 +969,12 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
   useEffect(() => {
     const id = activeChatId;
     setHistoryFailed(false);
-    let stopped = false, busy = false, initial = true;
+    let stopped = false, busy = false, initial = true, queued = false;
     let known = new Set<string>();
     const sync = async () => {
-      if (stopped || busy || document.hidden || !navigator.onLine) return;
+      if (stopped || document.hidden || !navigator.onLine) return;
+      // A push may arrive after the initial ID query but before its rows load.
+      if (busy) { queued = true; return; }
       busy = true;
       try {
         const result = await fetchChatChanges(id,known,initial,batch=>{
@@ -991,7 +993,10 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
         setHistoryFailed(false);
       } catch {
         if(!stopped)setHistoryFailed(true);
-      } finally { busy=false; }
+      } finally {
+        busy = false;
+        if (queued && !stopped) { queued = false; void sync(); }
+      }
     };
     syncWithRemote.current=sync;
     void sync();
@@ -1081,6 +1086,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
       } catch {}
     }
     if (!success) showToast('Message could not be sent. Tap the failed message to retry.', 'error');
+    return success;
   };
 
   const handleRetrySendMessage = async (msg: ExtendedChatMessage) => {
@@ -2929,7 +2935,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
       for (const [i, item] of batch.entries()) {
         const video = item.type === 'video';
         const timestamp = Date.now();
-        await dispatchSendMessage({
+        const sent = await dispatchSendMessage({
           id: 'msg-' + item.id,
           chatId: activeChatId,
           sender: currentUser,
@@ -2945,6 +2951,16 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
             text: replyingToMessage.text || replyingToMessage.type || 'Media',
           } : undefined,
         });
+        if (!sent) {
+          // Keep unsent files and their uploaded URLs. Retry with the same IDs.
+          setPendingMediaList(prev => prev.filter(p => batch.slice(i).some(b => b.id === p.id)));
+          for (const done of batch.slice(0,i)) {
+            if (done.url.startsWith('blob:')) URL.revokeObjectURL(done.url);
+          }
+          setActiveMediaIndex(0);
+          if (i > 0) setMediaCaption('');
+          throw new Error('Message not saved. Tap Send again to retry the remaining files.');
+        }
         if (album) break;
       }
       setUploadProgressPct(100);

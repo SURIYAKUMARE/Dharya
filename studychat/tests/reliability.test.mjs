@@ -43,3 +43,36 @@ const receipt=senderContext.send({id:'two',text:'hello again'});
 local=local.map(m=>m.id==='two'?{...m,status:'read'}:m);
 resolveSend(true);await receipt;assert.equal(local[1].status,'read','late send completion must preserve read receipts');
 console.log('PASS: persisted message status, failed sends, duplicate-free retry, receipt preservation');
+
+// Simulate a fresh recipient with no sender-side blob URLs or shared storage.
+const history = [];
+const fakeDB = {from() {
+  return {
+    upsert(row) { history.push(structuredClone(row)); return {error:null}; },
+    select(){return this;}, eq(){return this;}, order(){return this;},
+    limit(n){return {data:history.slice(-n)};},
+    in(_,ids){return {data:history.filter(row=>ids.includes(row.id))};}
+  };
+}};
+const syncContext=vm.createContext({exports:{},console, require:()=>({getSupabase:()=>fakeDB})});
+vm.runInContext(compile('chatSyncService.ts'),syncContext);
+const sync=syncContext.exports;
+for (const type of ['text','image','video']) {
+  const mediaUrl=type==='text'?undefined:'https://files.example/'+type;
+  assert.equal(await sync.saveRemoteMessage({
+    id:'test-'+type, sender:'sadhana', type, text:type, status:'sent', mediaUrl,
+    duration:type==='video'?'1:08':undefined, timestamp:1000+history.length
+  }),true);
+}
+let recipient=[];
+const firstLoad=await sync.fetchChatChanges(sync.CHAT_ID,new Set(),true,batch=>{
+  recipient=sync.mergeMessages(recipient,batch);
+});
+assert.equal(recipient.length,3);
+assert.equal(recipient[0].text,'text');
+assert.equal(recipient[1].mediaUrl,'https://files.example/image');
+assert.equal(recipient[2].mediaUrl,'https://files.example/video');
+assert.equal(history[2].media_duration,68);
+assert.equal(recipient[2].duration,'1:08');
+assert.equal((await sync.fetchChatChanges(sync.CHAT_ID,firstLoad.known,false)).messages.length,0);
+console.log('PASS: fresh login reads text, photo and video with correct duration and no duplicates');

@@ -119,7 +119,7 @@ export function rowToMessage(row: any): ExtendedChatMessage {
     deletedFor,
     deletedForAll,
     fileSizeKb: row.media_size ? Math.round(row.media_size / 1024) : undefined,
-    duration: row.media_duration ? String(row.media_duration) : undefined,
+    duration: row.media_duration ? Math.floor(row.media_duration / 60) + ':' + String(row.media_duration % 60).padStart(2, '0') : undefined,
     documentName: row.media_name || undefined,
     documentSize: row.media_size
       ? row.media_size > 1048576
@@ -152,7 +152,8 @@ export function messageToRow(msg: ExtendedChatMessage, defaultChatId: string = C
     media_name: msg.documentName || null,
     media_thumb: msg.thumbnailUrl || null,
     media_size: msg.fileSizeKb ? msg.fileSizeKb * 1024 : null,
-    media_duration: msg.audioDuration || (msg.duration ? parseInt(msg.duration) || null : null),
+    media_duration: msg.audioDuration || (msg.duration && /^\d+(:\d{2})?$/.test(msg.duration)
+      ? msg.duration.split(':').reduce((total, part) => total * 60 + Number(part), 0) : null),
     view_once: !!msg.isViewOnce,
     viewed_by: msg.isOpened ? [msg.sender === 'surya' ? 'sadhana' : 'surya'] : [],
     reply_to: null, // safely avoid FK constraint violations; preserved in formatted_content

@@ -1,6 +1,5 @@
 {
   "version": 2,
-  "cleanUrls": true,
   "builds": [
     {
       "src": "index.html",
@@ -36,6 +35,13 @@
     }
   ],
   "routes": [
+    {
+      "src": "/(login|gallery)(\\.html)?/?",
+      "status": 307,
+      "headers": {
+        "Location": "/"
+      }
+    },
     {
       "src": "/sw.js",
       "dest": "/sw.js",

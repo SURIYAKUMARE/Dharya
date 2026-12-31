@@ -53,6 +53,12 @@ class PushNotificationService {
   private pending: Promise<PushStatus> | null = null;
   private nativeListenersAttached = false;
   private activeUser: PushUserId | null = null;
+  constructor(){
+    // Retry registration when login occurred without a network connection.
+    window.addEventListener('online',()=>{
+      if(this.activeUser && getPlatform()==='android')void this.syncPushTokenIfEnabled(this.activeUser);
+    });
+  }
   private statusListeners: Set<() => void> = new Set();
 
   public subscribe(cb: () => void): () => void {

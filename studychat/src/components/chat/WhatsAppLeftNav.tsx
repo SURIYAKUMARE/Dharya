@@ -132,7 +132,7 @@ export const WhatsAppLeftNav: React.FC<WhatsAppLeftNavProps> = ({
                   isDark ? 'text-white' : 'text-slate-900'
                 }`}
               >
-                Dhanya
+                ENGHUB Next
               </h2>
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             </div>
@@ -141,7 +141,7 @@ export const WhatsAppLeftNav: React.FC<WhatsAppLeftNavProps> = ({
                 isDark ? 'text-[#8696a0]' : 'text-[#64748b]'
               }`}
             >
-              Private Portal
+              Messages & memories
             </p>
           </div>
         </div>
@@ -167,7 +167,7 @@ export const WhatsAppLeftNav: React.FC<WhatsAppLeftNavProps> = ({
               isDark ? 'text-[#8696a0]' : 'text-[#5b6b82]'
             }`}
           >
-            OPERATIONS
+            CONNECT
           </h3>
 
           {/* 1. Chat */}
@@ -203,12 +203,12 @@ export const WhatsAppLeftNav: React.FC<WhatsAppLeftNavProps> = ({
               isDark ? 'text-[#8696a0]' : 'text-[#5b6b82]'
             }`}
           >
-            ADMINISTRATION
+            MEMORIES
           </h3>
 
           {/* 3. Gallery */}
           {renderItem(
-            'Gallery',
+            'Photos',
             'gallery',
             <Images className="w-5 h-5" strokeWidth={1.9} />
           )}
@@ -281,3 +281,22 @@ export const WhatsAppLeftNav: React.FC<WhatsAppLeftNavProps> = ({
     </>
   );
 };
+
+export function MobileTabs({activeView,onSelectView,isDark,unreadCount=0}:WhatsAppLeftNavProps){
+  const tabs = [
+    ['chat','Chat',MessageSquare],['status','Status',CircleDot],
+    ['timeline','Timeline',GitBranch],['gallery','Photos',Images]
+  ] as const;
+  return <nav aria-label="Main navigation" className={`md:hidden shrink-0 grid grid-cols-4 border-t pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))] ${isDark?'bg-[#111b21] border-white/10 text-slate-300':'bg-white border-slate-200 text-slate-600'}`}>
+    {tabs.map(([id,title,Icon])=>{
+      const selected=activeView===id || (activeView==='recycle' && id==='gallery');
+      return <button type="button" key={id} onClick={()=>onSelectView(id)} aria-current={selected?'page':undefined}
+        className={`flex flex-col items-center justify-center gap-0.5 py-0.5 text-[11px] font-semibold ${selected?(isDark?'text-emerald-300':'text-teal-800'):''}`}>
+        <span className={`relative grid place-items-center w-14 h-7 rounded-full ${selected?(isDark?'bg-emerald-400/20':'bg-emerald-100'):''}`}>
+          <Icon size={21} strokeWidth={selected?2.4:1.8}/>
+          {id==='chat' && unreadCount>0 && <span className="absolute -right-0.5 -top-0.5 rounded-full bg-teal-700 text-white px-1 min-w-4 text-[10px]">{unreadCount>99?'99+':unreadCount}</span>}
+        </span>{title}
+      </button>
+    })}
+  </nav>
+}

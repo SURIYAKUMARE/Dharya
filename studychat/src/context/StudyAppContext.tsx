@@ -1,3 +1,4 @@
+import {flushSync} from 'react-dom';
 import { pushNotificationService } from '../services/pushNotificationService';
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Capacitor } from '@capacitor/core';
@@ -100,6 +101,15 @@ export const StudyAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {}
     return 'home';
   });
+  // Lock on notification taps without unregistering background notifications.
+  React.useLayoutEffect(()=>{
+    const lock=()=>{
+      flushSync(()=>{setIsChatAuthenticated(false);setActiveTab('home')});
+      try{sessionStorage.removeItem('study_chat_auth');localStorage.removeItem('study_chat_auth')}catch{}
+    };
+    window.addEventListener('enghub-library',lock);
+    return ()=>window.removeEventListener('enghub-library',lock);
+  },[]);
   const [selectedSubject, setSelectedSubject] = useState<Subject | null>(SUBJECTS_DATA[0]);
   const [selectedTopic, setSelectedTopic] = useState<TopicExplanation | null>(SUBJECTS_DATA[0].topics[0]);
 
@@ -369,28 +379,7 @@ export const StudyAppProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Synchronize document title with active view
-  useEffect(() => {
-    try {
-      if (activeTab === 'home') {
-        document.title = 'Open Engineering Library — AICTE Model Syllabus & Academic Portal';
-      } else if (activeTab === 'subjects') {
-        document.title = 'Engineering Curriculum & Syllabus — ENGIHUB';
-      } else if (activeTab === 'topic-explanation') {
-        document.title = `${selectedTopic?.title || 'Course Unit'} — ENGIHUB Academic Portal`;
-      } else if (activeTab === 'planner') {
-        document.title = 'Study Planner & Timetable — ENGIHUB';
-      } else if (activeTab === 'profile') {
-        document.title = 'Student Profile — ENGIHUB Academic Portal';
-      } else if (activeTab === 'assessment') {
-        document.title = 'Proctored Assessment Quiz — ENGIHUB';
-      } else if (activeTab === 'chat' || activeTab === 'gallery' || activeTab === 'timeline') {
-        document.title = 'Dharya — Private Space';
-      } else if (activeTab === 'chat-login') {
-        document.title = 'Student Access Portal — ENGIHUB';
-      }
-    } catch {}
-  }, [activeTab, selectedTopic]);
+  useEffect(()=>{document.title='ENGHUB Next'},[]);
 
   // Handle browser back/forward and direct hash navigation
   useEffect(() => {

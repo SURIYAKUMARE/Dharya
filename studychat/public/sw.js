@@ -24,8 +24,7 @@ self.addEventListener('push', (event) => {
   }
 
   event.waitUntil(
-    self.registration.showNotification('Dhanya', {
-      body: 'You have a new notification.',
+    self.registration.showNotification('You have a new notification', {
       icon: './engihub_logo.jpg',
       badge: './engihub_logo.jpg',
       tag,
@@ -43,11 +42,12 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
+          client.postMessage({type:'enghub-library'});
           return client.focus();
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
+        return self.clients.openWindow('./');
       }
       return undefined;
     }),

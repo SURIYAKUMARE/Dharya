@@ -1,3 +1,4 @@
+import { PRIVATE_ALERT, openLibrary } from './pushChatRoute';
 /**
  * smartNotificationService.ts
  * 
@@ -272,19 +273,12 @@ class SmartNotificationService {
 
     void LocalNotifications.createChannel({
       id: 'enghub-messages',
-      name: 'ENGHUB messages',
-      description: 'New private chat messages',
+      name: 'ENGHUB Next',
+      description: 'Notifications',
       importance: 4,
       visibility: 0,
       vibration: true,
     }).catch((error) => console.warn('[smartNotification] channel setup failed:', error));
-
-    void LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
-      const notificationId = action.notification.extra?.notificationId;
-      if (typeof notificationId !== 'string') return;
-      const notification = this.notifications.find((item) => item.id === notificationId);
-      if (notification) this.openNotification(notification);
-    }).catch((error) => console.warn('[smartNotification] native action listener failed:', error));
 
     void LocalNotifications.checkPermissions().then((permission) => {
       this.settings.browserPushEnabled = permission.display === 'granted';
@@ -392,17 +386,11 @@ class SmartNotificationService {
     }
 
     // Generate sanitized smart notification preview via AI/NLP rules
-    const { smartTitle, category } = generateSmartNotificationText(
-      msg.text || '',
-      msg.type,
-      this.settings.ultraPrivacyMode
-    );
-
+    const smartTitle=PRIVATE_ALERT, category='general';
     const notification: SmartNotification = {
       id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       senderId: (msg.sender as any) === 'sadhana' ? 'sadhana' : 'surya',
-      senderName: this.settings.hideSenderName || this.settings.ultraPrivacyMode ? 'Dharya' : senderDisplayName,
-      senderAvatar,
+      senderName: '',
       chatId: msg.chatId || 'dharya-surya-sadhana',
       messageId: msg.id,
       smartTitle,
@@ -436,28 +424,15 @@ class SmartNotificationService {
     if (document.visibilityState === 'visible') return;
 
     try {
-      const title = this.settings.hideSenderName || this.settings.ultraPrivacyMode
-        ? 'Dharya'
-        : notif.senderName;
-
-      // Notice: The body strictly uses notif.smartTitle (sanitized AI text, never raw msg.text!)
-      const desktopAlert = new Notification(title, {
-        body: notif.smartTitle,
-        icon: notif.senderAvatar || '/favicon.ico',
-        tag: notif.id,
-      });
-      desktopAlert.onclick = () => {
-        window.focus();
-        this.openNotification(notif);
-        desktopAlert.close();
-      };
+      const desktopAlert=new Notification(PRIVATE_ALERT,{tag:notif.id});
+      desktopAlert.onclick=()=>{openLibrary();window.focus();desktopAlert.close()};
     } catch (e) {
       console.warn('[smartNotification] push error:', e);
     }
   }
 
   private async triggerNativeNotification(notif: SmartNotification) {
-    if (!this.settings.browserPushEnabled || document.visibilityState === 'visible') return;
+    if (!this.settings.browserPushEnabled || document.visibilityState === 'visible' || localStorage.getItem('enghub_push_off')==='1') return;
 
     try {
       const permission = await LocalNotifications.checkPermissions();
@@ -468,11 +443,8 @@ class SmartNotificationService {
       await LocalNotifications.schedule({
         notifications: [{
           id: this.nativeNotificationId(notif.messageId),
-          title: this.settings.hideSenderName || this.settings.ultraPrivacyMode
-            ? 'ENGHUB'
-            : `Message from ${notif.senderName}`,
-          body: this.settings.ultraPrivacyMode ? 'You have a new notification.' : notif.smartTitle,
-          schedule: { at: new Date(Date.now() + 500) },
+          title: 'ENGHUB Next',
+          body: PRIVATE_ALERT,
           channelId: 'enghub-messages',
           autoCancel: true,
           extra: { notificationId: notif.id },

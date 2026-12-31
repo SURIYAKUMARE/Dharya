@@ -176,6 +176,29 @@ export function messageToRow(msg: ExtendedChatMessage, defaultChatId: string = C
 /**
  * Fetch messages from Supabase for a conversation with pagination
  */
+// The relay has no durable attachment history. Fetch missing rows in small
+// batches and merge them without writing old messages back to the server.
+export async function fetchChatChanges(chatId:string,known:Set<string>,initial:boolean,onBatch?:(batch:ExtendedChatMessage[])=>void) {
+  const db=getSupabase();
+  const {data,error}=await db.from('messages')
+    .select('id,deleted_for_all,deleted_for,edited_at,media_type')
+    .eq('chat_id',chatId).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(101);
+  if(error || !data) throw Error('Could not read chat history');
+  const recent=data.slice(0,100);
+  const stamp=(r:typeof recent[number])=>JSON.stringify([r.id,r.deleted_for_all,r.deleted_for,r.edited_at,r.media_type]);
+  const missing=recent.filter(r=>initial||!known.has(stamp(r))).map(r=>r.id);
+  const messages:ExtendedChatMessage[]=[];
+  for(let i=0;i<missing.length;i+=20){
+    const ids=missing.slice(i,i+20);
+    const part=await db.from('messages').select('*').eq('chat_id',chatId).in('id',ids);
+    if(part.error||!part.data)throw Error('Could not load chat attachments');
+    const batch=part.data.map(rowToMessage);
+    messages.push(...batch);
+    onBatch?.(batch);
+  }
+  return {known:new Set(recent.map(stamp)),messages,hasMore:data.length>100};
+}
+
 export async function fetchRemoteMessages(
   chatId: string = CHAT_ID,
   limit: number = 50,
@@ -564,8 +587,7 @@ export function mergeMessages(
     if (!existing) {
       // Local message not in DB yet (e.g. freshly sent offline/optimistic)
       map.set(lm.id, lm);
-      // Background save to Supabase
-      saveRemoteMessage(lm).catch(() => {});
+      // Reading history must not re-send local rows or resurrect deleted messages.
     } else {
       // If local has more advanced status or reactions, preserve or merge
       const statusRank: Record<string, number> = {
@@ -606,7 +628,7 @@ export function mergeMessages(
         documentUrl: isDeletedForAll ? undefined : (existing.documentUrl || lm.documentUrl),
         audioUrl: isDeletedForAll ? undefined : (existing.audioUrl || lm.audioUrl),
         audioDuration: existing.audioDuration || lm.audioDuration,
-        mediaUrl: isDeletedForAll ? undefined : (existing.mediaUrl || lm.mediaUrl),
+        mediaUrl: isDeletedForAll ? undefined : (existing.mediaUrl?.startsWith('blob:') && lm.mediaUrl && !lm.mediaUrl.startsWith('blob:') ? lm.mediaUrl : existing.mediaUrl || lm.mediaUrl),
         mediaUrls: isDeletedForAll ? undefined : (existing.mediaUrls || lm.mediaUrls),
         deletedFor: mergedDeletedFor,
         deletedForAll: isDeletedForAll,

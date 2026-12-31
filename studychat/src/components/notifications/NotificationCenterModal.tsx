@@ -175,7 +175,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 )}
               </div>
               <p className={`text-[11px] ${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                ENGHUB 1.0.4
+                ENGHUB 1.0.8
               </p>
             </div>
           </div>
@@ -230,7 +230,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 <div className="space-y-1">
                   <h4 className="font-bold text-sm">No new notifications</h4>
                   <p className={`text-xs max-w-xs mx-auto leading-relaxed ${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                    When messages arrive, our AI summarizes them into private alerts so raw conversation text is never exposed on your screen.
+                    New alerts appear here without names or message previews.
                   </p>
                 </div>
               </div>
@@ -259,34 +259,20 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                       isDark ? 'bg-[#233138]' : 'bg-white shadow-2xs border border-slate-100'
                     }`}
                   >
-                    {getCategoryIcon(notif.category)}
+                    <BellRing size={17}/>
                   </div>
 
                   {/* Body Content */}
                   <div className="flex-1 min-w-0 pr-6">
                     <div className="flex items-center justify-between gap-1 mb-0.5">
                       <span className={`text-[12px] font-bold truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        {notif.senderName}
+                        You have a new notification
                       </span>
                       <span className={`text-[10px] shrink-0 ${isDark ? 'text-[#8696a0]' : 'text-slate-400'}`}>
                         {formatTime(notif.timestamp)}
                       </span>
                     </div>
 
-                    {/* Sanitized Smart Text (Never original text!) */}
-                    <p className={`text-xs font-medium leading-snug ${isDark ? 'text-[#e9edef]' : 'text-slate-700'}`}>
-                      {notif.smartTitle}
-                    </p>
-
-                    <div className="flex items-center gap-1.5 mt-1.5">
-                      <span className="inline-flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded-md">
-                        <Sparkles className="w-2.5 h-2.5" />
-                        Smart Alert
-                      </span>
-                      {!notif.isRead && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#16852D] animate-pulse" />
-                      )}
-                    </div>
                   </div>
 
                   {/* Delete Button */}
@@ -307,86 +293,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
         ) : (
           /* Settings Panel */
           <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
-            {/* 1. Smart AI Summaries Toggle */}
-            <div
-              className={`p-3.5 rounded-2xl border flex items-center justify-between ${
-                isDark ? 'bg-[#182229] border-[#2a3942]' : 'bg-slate-50 border-slate-200/80'
-              }`}
-            >
-              <div className="space-y-0.5 pr-3">
-                <div className="font-bold text-[13px] text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-[#16852D]" />
-                  <span>AI Smart Summaries</span>
-                </div>
-                <p className={`${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                  Convert incoming text into privacy-safe intent summaries (e.g. &quot;You have an exam tomorrow&quot;) instead of showing original text.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.smartNotificationsEnabled}
-                onChange={(e) =>
-                  smartNotificationService.updateSettings({
-                    smartNotificationsEnabled: e.target.checked,
-                  })
-                }
-                className="w-5 h-5 accent-[#16852D] rounded cursor-pointer"
-              />
-            </div>
-
-            {/* 2. Ultra-Privacy Mode */}
-            <div
-              className={`p-3.5 rounded-2xl border flex items-center justify-between ${
-                isDark ? 'bg-[#182229] border-[#2a3942]' : 'bg-slate-50 border-slate-200/80'
-              }`}
-            >
-              <div className="space-y-0.5 pr-3">
-                <div className="font-bold text-[13px] text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5 text-rose-500" />
-                  <span>Ultra-Privacy Mode</span>
-                </div>
-                <p className={`${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                  Mask every alert strictly as &quot;You have a new notification.&quot; with no sender or topic preview.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.ultraPrivacyMode}
-                onChange={(e) =>
-                  smartNotificationService.updateSettings({
-                    ultraPrivacyMode: e.target.checked,
-                  })
-                }
-                className="w-5 h-5 accent-[#16852D] rounded cursor-pointer"
-              />
-            </div>
-
-            {/* 3. Hide Sender Name */}
-            <div
-              className={`p-3.5 rounded-2xl border flex items-center justify-between ${
-                isDark ? 'bg-[#182229] border-[#2a3942]' : 'bg-slate-50 border-slate-200/80'
-              }`}
-            >
-              <div className="space-y-0.5 pr-3">
-                <div className="font-bold text-[13px] text-slate-900 dark:text-white">
-                  Hide Sender Identity
-                </div>
-                <p className={`${isDark ? 'text-[#8696a0]' : 'text-slate-500'}`}>
-                  Display notifications simply as &quot;Dhanya&quot; without showing who sent the message.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.hideSenderName}
-                onChange={(e) =>
-                  smartNotificationService.updateSettings({
-                    hideSenderName: e.target.checked,
-                  })
-                }
-                className="w-5 h-5 accent-[#16852D] rounded cursor-pointer"
-              />
-            </div>
-
+            <div className="border rounded-2xl p-4 space-y-2"><h3 className="font-semibold text-sm">Private alerts</h3><p>You have a new notification</p><p>Sender names and message previews are always hidden.</p></div>
             {/* 4. Background Push Notifications (Android FCM + Web Push) */}
             <div
               className={`p-3.5 rounded-2xl border flex items-center justify-between ${

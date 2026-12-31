@@ -40,6 +40,7 @@ const renewed = new Map<string, Promise<string>>();
 export function refreshAttachment(event: Event) {
   const el = event.target;
   if (!(el instanceof HTMLImageElement || el instanceof HTMLVideoElement)) return;
+  if(el.dataset.chatPreview)return;
   const src = el.src;
   if (!src.startsWith(prefix) || el.dataset.retried === src) return;
   const path = src.slice(prefix.length).split('?')[0];
@@ -53,4 +54,11 @@ export function refreshAttachment(event: Event) {
       el.src = url;
     }
   }).catch(() => { /* A new render can retry after reconnection. */ });
+}
+
+export async function freshMediaUrl(src:string){
+  if(!src.startsWith(prefix))return src;
+  const path=src.slice(prefix.length).split('?')[0];
+  if(!/^[a-f0-9]{64}[.][a-z0-9]{2,8}$/.test(path))throw Error('Invalid media path');
+  return sign(path);
 }

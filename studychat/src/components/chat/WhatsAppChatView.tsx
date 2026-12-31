@@ -1,3 +1,7 @@
+import { openLibrary, subscribeChatPush, type ChatTarget } from '../../services/pushChatRoute';
+import { ChatPreview } from './ChatPreview';
+import {ChatArchive} from './ChatArchive';
+import {combine} from '../../services/chatArchive';
 import { uploadAttachment, normalizeAttachment } from '../../services/chatMedia';
 import { confirmDelivery } from '../../services/deliveryService';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
@@ -5,7 +9,7 @@ import { useStudyApp } from '../../context/StudyAppContext';
 import { getSupabase, ChatMessage, ExtendedChatMessage, LOCAL_MESSAGES_KEY } from '../../services/supabaseClient';
 import {
   fetchRemoteMessages,
-  fetchAllRemoteMessages,
+  fetchChatChanges,
   saveRemoteMessage,
   editRemoteMessage,
   deleteRemoteMessageForMe,
@@ -101,7 +105,7 @@ import { EmojiSvg, EMOJI_REGEX } from './EmojiSvg';
 import { WhatsAppEmojiPicker } from './WhatsAppEmojiPicker';
 import { ChatSidePanel, SidePanelMode } from './ChatSidePanel';
 import { WhatsAppCallModal } from './WhatsAppCallModal';
-import { WhatsAppLeftNav, MainNavView } from './WhatsAppLeftNav';
+import { MobileTabs, WhatsAppLeftNav, MainNavView } from './WhatsAppLeftNav';
 import { WhatsAppStatusView } from './WhatsAppStatusView';
 import { NotificationCenterModal } from '../notifications/NotificationCenterModal';
 import { smartNotificationService, SmartNotification } from '../../services/smartNotificationService';
@@ -144,7 +148,8 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
   // Active Conversation Routing & Identity
   const [activeChatId, setActiveChatId] = useState<string>(() => {
     try {
-      return localStorage.getItem('dharya_active_chat_id') || CHAT_ID;
+      const saved=localStorage.getItem('dharya_active_chat_id');
+      return PERMITTED_CONVERSATIONS.find(c=>c.id===saved)?.id || CHAT_ID;
     } catch {
       return CHAT_ID;
     }
@@ -173,7 +178,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
   // Load stored messages permanently from localStorage for active conversation
   const [messages, setMessages] = useState<ExtendedChatMessage[]>(() => {
     try {
-      const initChatId = localStorage.getItem('dharya_active_chat_id') || CHAT_ID;
+      const initChatId = activeChatId;
       const key = initChatId === CHAT_ID ? LOCAL_MESSAGES_KEY : `${LOCAL_MESSAGES_KEY}_${initChatId}`;
       const saved = localStorage.getItem(key);
       if (saved) {
@@ -325,8 +330,9 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
   };
 
   // ── AI SMART NOTIFICATIONS SYSTEM (Never exposes raw message text) ──
+  const [target,setTarget]=useState<ChatTarget|null>(null);
+  const [historyFailed,setHistoryFailed]=useState(false);
   const [showNotificationCenter, setShowNotificationCenter] = useState<boolean>(false);
-  const pendingNotificationMessageRef = useRef<{ chatId: string; messageId: string } | null>(null);
   const [unreadNotifCount, setUnreadNotifCount] = useState<number>(() =>
     smartNotificationService.getUnreadCount()
   );
@@ -384,12 +390,6 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     const handleOnline = () => {
       setIsOnline(true);
       showToast('✓ Connected to network. Syncing messages...', 'success');
-      fetchRemoteMessages(activeChatIdRef.current).then((res) => {
-        if (res.messages && res.messages.length > 0) {
-          setMessages((prev) => mergeMessages(prev, res.messages));
-          setHasMoreMessages(res.hasMore);
-        }
-      });
     };
     const handleOffline = () => {
       setIsOnline(false);
@@ -415,6 +415,21 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
+  const [archiveOpen,setArchiveOpen]=useState(false);
+  const [archive,setArchive]=useState<{owner:string;items:ExtendedChatMessage[]}>({owner:'',items:[]});
+  const restored=archive.owner===currentUser ? archive.items : [];
+  const attachLocalPhoto=async (msg:ExtendedChatMessage,file?:File)=>{
+    if(!file)return;
+    if(!file.type.startsWith('image/')||file.size>25*1024*1024){window.alert('Choose an image under 25 MB.');return}
+    const reader=new FileReader();
+    reader.onload=()=>{
+      const copy={...msg,chatId:activeChatId,mediaUrl:String(reader.result),mediaUrls:undefined,thumbnailUrl:undefined,possibleCopy:false};
+      setArchive(prev=>({owner:currentUser,items:[...(prev.owner===currentUser?prev.items:[]).filter(m=>m.id!==msg.id),copy]}));
+      window.alert('Linked on this device for this session. Save a new encrypted backup before closing to keep the photo.');
+    };
+    reader.onerror=()=>window.alert('Cannot read this file.');
+    reader.readAsDataURL(file);
+  };
   const [showMenu, setShowMenu] = useState(false);
   const [menuLevel, setMenuLevel] = useState<'main' | 'more'>('main');
   const [showDisappearingModal, setShowDisappearingModal] = useState(false);
@@ -518,18 +533,9 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     setEditText('');
     setReplyingToMessage(null);
 
-    fetchRemoteMessages(chatId, 50).then((res) => {
-      if (res.messages) {
-        setMessages(res.messages);
-        setHasMoreMessages(res.hasMore);
-        try {
-          localStorage.setItem(chatKey, JSON.stringify(res.messages));
-        } catch {}
-      }
-    });
+    setHasMoreMessages(false);
   };
 
-  // Filtered list of permitted conversations (Direct & Group)
   const filteredConversations = useMemo(() => {
     return PERMITTED_CONVERSATIONS.filter((conv) => {
       if (sidebarSearchQuery.trim()) {
@@ -957,50 +963,50 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     return () => window.removeEventListener('storage', handleStorageChange);
   }, [activeChatId]);
 
-  // Continuous bi-directional synchronization with cloud cache
+  // Read chat history from the source of record. Check only lightweight IDs
+  // between realtime events so old inline photos are not downloaded repeatedly.
   const syncWithRemote = useRef<() => Promise<void>>(async () => {});
-
-  syncWithRemote.current = async () => {
-    try {
-      const currentId = activeChatIdRef.current;
-      const remoteMsgs = await crossDeviceSync.fetchHistoryBundle();
-      if (Array.isArray(remoteMsgs) && remoteMsgs.length > 0) {
-        setHasMoreMessages(false);
-        setMessages((prev) => {
-          const merged = mergeMessages(prev, remoteMsgs);
-          // Check if any change exists
-          if (
-            merged.length !== prev.length ||
-            merged.some((m, idx) => {
-              const p = prev[idx];
-              if (!p) return true;
-              return (
-                m.id !== p.id ||
-                m.status !== p.status ||
-                m.text !== p.text ||
-                m.isEdited !== p.isEdited ||
-                m.deletedForAll !== p.deletedForAll ||
-                m.isPinned !== p.isPinned ||
-                m.isOpened !== p.isOpened ||
-                JSON.stringify(m.reactions || {}) !== JSON.stringify(p.reactions || {})
-              );
-            })
-          ) {
-            try {
-              localStorage.setItem(getChatStorageKey(currentId), JSON.stringify(merged));
-              if (currentId === CHAT_ID) {
-                localStorage.setItem(LOCAL_MESSAGES_KEY, JSON.stringify(merged));
-              }
-            } catch {}
-            return merged;
-          }
-          return prev;
+  useEffect(() => {
+    const id = activeChatId;
+    setHistoryFailed(false);
+    let stopped = false, busy = false, initial = true;
+    let known = new Set<string>();
+    const sync = async () => {
+      if (stopped || busy || document.hidden || !navigator.onLine) return;
+      busy = true;
+      try {
+        const result = await fetchChatChanges(id,known,initial,batch=>{
+          if(stopped || activeChatIdRef.current!==id || !batch.length)return;
+          setMessages(prev=>{
+            if(activeChatIdRef.current!==id)return prev;
+            const next=mergeMessages(prev,batch);
+            persistMessages(next,id);
+            return next;
+          });
         });
-      }
-    } catch (err) {
-      console.warn('Sync failed:', err);
-    }
-  };
+        if(stopped || activeChatIdRef.current!==id)return;
+        if(initial)setHasMoreMessages(result.hasMore);
+        initial=false;
+        known=result.known;
+        setHistoryFailed(false);
+      } catch {
+        if(!stopped)setHistoryFailed(true);
+      } finally { busy=false; }
+    };
+    syncWithRemote.current=sync;
+    void sync();
+    const timer=window.setInterval(sync,8000);
+    window.addEventListener('focus',sync);
+    window.addEventListener('online',sync);
+    document.addEventListener('visibilitychange',sync);
+    return ()=>{
+      stopped=true;
+      clearInterval(timer);
+      window.removeEventListener('focus',sync);
+      window.removeEventListener('online',sync);
+      document.removeEventListener('visibilitychange',sync);
+    };
+  },[activeChatId,currentUser]);
 
   // Older messages pagination loader preserving scroll offset
   const handleLoadOlderMessages = async () => {
@@ -1017,7 +1023,8 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
       const res = await fetchRemoteMessages(activeChatId, 50, oldest.timestamp);
       if (res.messages && res.messages.length > 0) {
         setMessages((prev) => {
-          const merged = mergeMessages(res.messages, prev);
+          if(activeChatIdRef.current!==activeChatId)return prev;
+          const merged = mergeMessages(prev,res.messages);
           try {
             localStorage.setItem(getChatStorageKey(activeChatId), JSON.stringify(merged));
           } catch {}
@@ -1052,18 +1059,15 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     });
     // The pending local copy is sending; remote copies represent accepted messages.
     const outgoing: ExtendedChatMessage = { ...sentMsg, status: 'sent' };
-    try { chatBroadcastRef.current?.postMessage({ type: 'new_message', payload: outgoing }); } catch {}
-    const attachment = outgoing.mediaUrl?.includes('/object/sign/enghub-chat/');
-    const saved = saveRemoteMessage(outgoing, chatId);
-    const attempts: Promise<boolean>[] = [saved];
-    if (!attachment) attempts.push(crossDeviceSync.publish('new_message', outgoing));
-    const channel = channelRef.current;
-    if (channel) {
-      attempts.push(Promise.resolve().then(() => channel.send({
-        type: 'broadcast', event: 'new_message', payload: outgoing,
-      })).then(result => result === 'ok'));
+    // Only a committed insert starts the database push webhook.
+    const success = await confirmDelivery([saveRemoteMessage(outgoing,chatId)],outgoing.mediaUrl ? 30000 : 12000);
+    if(success){
+      try { chatBroadcastRef.current?.postMessage({type:'new_message',payload:outgoing}); } catch {}
+      const channel=channelRef.current;
+      if(channel)void Promise.resolve().then(()=>channel.send({
+        type:'broadcast',event:'new_message',payload:outgoing
+      })).catch(()=>{}); // The stored row is available even if realtime drops.
     }
-    const success = await confirmDelivery(attachment ? [saved] : attempts, attachment ? 30000 : 12000);
     const update = (messages: ExtendedChatMessage[]): ExtendedChatMessage[] => messages.map(m =>
       m.id === msg.id && m.status === 'sending'
         ? { ...m, status: success ? 'sent' : 'failed' } : m);
@@ -1113,43 +1117,6 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
       });
     } catch {}
   };
-
-  // Initial load from Supabase on mount
-  useEffect(() => {
-    syncWithRemote.current();
-  }, [activeChatId]);
-
-  // Continuous smart background sync (every 2.5s) to guarantee phone and laptop stay 100% in sync
-  useEffect(() => {
-    const syncInterval = setInterval(() => {
-      syncWithRemote.current();
-    }, 2500);
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        syncWithRemote.current();
-      }
-    };
-
-    const handleFocus = () => {
-      syncWithRemote.current();
-    };
-
-    const handleOnline = () => {
-      syncWithRemote.current();
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleFocus);
-    window.addEventListener('online', handleOnline);
-
-    return () => {
-      clearInterval(syncInterval);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
-      window.removeEventListener('online', handleOnline);
-    };
-  }, []);
 
   const handleLogout = () => {
     const now = Date.now();
@@ -1598,8 +1565,9 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           (payload) => {
             if (payload?.new) {
               const incoming = rowToMessage(payload.new);
+              if(incoming.chatId!==activeChatIdRef.current)return;
               setMessages((prev) => {
-                if (prev.some((m) => m.id === incoming.id)) return prev;
+                if (prev.some((m) => m.id === incoming.id)) return mergeMessages(prev,[incoming]);
                 const next = [...prev, incoming];
                 try {
                   localStorage.setItem(getChatStorageKey(activeChatId), JSON.stringify(next));
@@ -1625,6 +1593,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           (payload) => {
             if (payload?.new) {
               const updated = rowToMessage(payload.new);
+              if(updated.chatId!==activeChatIdRef.current)return;
               setMessages((prev) => {
                 const next = prev.map((m) => (m.id === updated.id ? { ...m, ...updated } : m));
                 try {
@@ -1720,14 +1689,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
         setConnectionStatus(status);
       });
 
-      // Immediate cloud catch-up and continuous background sync
-      syncWithRemote.current();
-      crossDeviceSync.pollMissedEvents();
-      const bgSyncTimer = setInterval(() => {
-        syncWithRemote.current();
-        crossDeviceSync.pollMissedEvents();
-      }, 2500);
-
+      // Realtime events supplement the persisted history.
       const onWinFocus = () => {
         syncWithRemote.current();
         crossDeviceSync.pollMissedEvents();
@@ -1743,7 +1705,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
 
         if (event === 'new_message') {
           const incoming = payload as ExtendedChatMessage;
-          if (incoming && incoming.id) {
+          if (incoming && incoming.id && (incoming.chatId || CHAT_ID)===activeChatIdRef.current) {
             const isFromOther = payload.deviceId
               ? payload.deviceId !== crossDeviceSync.getDeviceId()
               : incoming.sender !== currentUser;
@@ -1914,27 +1876,9 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           }
           window.dispatchEvent(new CustomEvent('whatsapp_call_signal', { detail: { event, payload } }));
         } else if (event === 'sync_request') {
-          const isFromOther = payload?.deviceId
-            ? payload.deviceId !== crossDeviceSync.getDeviceId()
-            : true;
-          if (isFromOther) {
-            try {
-              const raw = localStorage.getItem(getChatStorageKey(activeChatId)) || localStorage.getItem(LOCAL_MESSAGES_KEY);
-              if (raw) {
-                const localMsgs = JSON.parse(raw);
-                if (Array.isArray(localMsgs) && localMsgs.length > 0) {
-                  crossDeviceSync.publish('sync_response', {
-                    chatId: activeChatId,
-                    messages: localMsgs.slice(-100),
-                    deviceId: crossDeviceSync.getDeviceId(),
-                  });
-                  crossDeviceSync.publishHistoryBundle(localMsgs).catch(() => {});
-                }
-              }
-            } catch {}
-          }
+          void syncWithRemote.current();
         } else if (event === 'sync_response' || event === 'sync_history_bundle') {
-          if (payload?.messages && Array.isArray(payload.messages) && payload.messages.length > 0) {
+          if (payload?.messages && Array.isArray(payload.messages) && payload.messages.length > 0 && (payload.chatId || CHAT_ID)===activeChatIdRef.current) {
             setMessages((prev) => {
               const merged = mergeMessages(prev, payload.messages);
               persistMessages(merged);
@@ -2054,7 +1998,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
       window.addEventListener('storage', onChatStorage);
 
       return () => {
-        clearInterval(bgSyncTimer);
+
         window.removeEventListener('focus', onWinFocus);
         document.removeEventListener('visibilitychange', onVisibilityChange);
         try {
@@ -2138,6 +2082,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     const lastMsg = messages[messages.length - 1];
     const isSentByMe = lastMsg && lastMsg.sender === currentUser;
 
+    if(target)return;
     if (isNearBottomRef.current || isSentByMe) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
       setUnreadCountBelow(0);
@@ -2561,6 +2506,10 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
   const handleDocumentFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (/^(image|video)\//.test(normalizeAttachment(file).type)) {
+      void handleMediaFileSelect(e);
+      return;
+    }
 
     const sizeStr =
       file.size > 1048576
@@ -2776,54 +2725,68 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     }
   };
 
-  const openNotification = (notification: SmartNotification) => {
-    const chatId = notification.chatId || activeChatId;
-    if (notification.messageId) {
-      pendingNotificationMessageRef.current = { chatId, messageId: notification.messageId };
-    }
-
-    if (chatId !== activeChatId) {
-      handleSelectConversation(chatId);
-    } else {
-      setActiveMainView('chat');
-      setMobileView('conversation');
-    }
+  const openNotification = (notification: Pick<SmartNotification,'chatId'|'messageId'>) => {
+    const chatId=notification.chatId || activeChatId;
+    if(!PERMITTED_CONVERSATIONS.some(c=>c.id===chatId))return;
+    setShowNotificationCenter(false);
+    setShowSearch(false);setSearchQuery('');setMediaFilter('all');
+    setShowMenu(false);setIsNavSidebarOpen(false);setShowStarredModal(false);
+    setLightboxMedia(null);setSidePanelMode('none');
+    handleSelectConversation(chatId);
+    if(notification.messageId)setTarget({chatId,messageId:notification.messageId});
   };
-
-  const openNotificationRef = useRef(openNotification);
-  openNotificationRef.current = openNotification;
-
-  // Keep this listener mounted through Android cold starts and app-login transitions.
-  useEffect(() => {
-    return smartNotificationService.subscribeNotificationOpen((notification) => {
-      openNotificationRef.current(notification);
+  const openNotificationRef=useRef(openNotification);
+  openNotificationRef.current=openNotification;
+  useEffect(()=>{
+    const stopLocal=smartNotificationService.subscribeNotificationOpen(n=>openNotificationRef.current(n));
+    const stopPush=subscribeChatPush(id=>{
+      if(id===activeChatIdRef.current)void syncWithRemote.current();
     });
-  }, []);
+    return ()=>{stopLocal();stopPush()};
+  },[]);
 
-  // Wait for the selected conversation to load and render before scrolling to its message.
-  useEffect(() => {
-    const pending = pendingNotificationMessageRef.current;
-    if (!pending || pending.chatId !== activeChatId || activeMainView !== 'chat') return;
-
-    let attempts = 0;
-    let timer = 0;
-    const revealMessage = () => {
-      if (pendingNotificationMessageRef.current?.messageId !== pending.messageId) return;
-
-      const target = document.getElementById(`msg-${pending.messageId}`);
-      if (target) {
-        pendingNotificationMessageRef.current = null;
-        jumpToMessage(pending.messageId);
-        return;
+  // A notification can refer to an older row, outside the current page.
+  const [targetFailed,setTargetFailed]=useState(false);
+  useEffect(()=>{
+    setTargetFailed(false);
+    if(!target || activeChatId!==target.chatId || activeMainView!=='chat' || isChatLocked || disguisePanic)return;
+    let cancelled=false;
+    const fetchTarget=async()=>{
+      const {data,error}=await getSupabase().from('messages').select('*')
+        .eq('chat_id',target.chatId).eq('id',target.messageId).maybeSingle();
+      if(cancelled || activeChatIdRef.current!==target.chatId)return;
+      if(error){setTargetFailed(true);return}
+      if(!data || data.deleted_for_all || data.deleted_for?.includes(currentUser)){
+        setTarget(null);showToast('This message is no longer available.','info');return;
       }
-
-      if (attempts++ < 30) timer = window.setTimeout(revealMessage, 100);
-      else pendingNotificationMessageRef.current = null;
+      const message=rowToMessage(data);
+      setMessages(prev=>{
+        if(activeChatIdRef.current!==target.chatId)return prev;
+        const next=mergeMessages(prev,[message]);
+        persistMessages(next,target.chatId);
+        return next;
+      });
     };
+    void fetchTarget().catch(()=>{if(!cancelled)setTargetFailed(true)});
+    return ()=>{cancelled=true};
+  },[target,activeChatId,activeMainView,currentUser,isChatLocked,disguisePanic]);
 
-    timer = window.setTimeout(revealMessage, 100);
-    return () => window.clearTimeout(timer);
-  }, [activeChatId, activeMainView, messages]);
+  useEffect(()=>{
+    if(!target || target.chatId!==activeChatId || activeMainView!=='chat' || isChatLocked || disguisePanic)return;
+    const el=document.getElementById('msg-'+target.messageId);
+    if(!el){
+      if(messages.some(m=>m.id===target.messageId)){
+        setTarget(null);showToast('This message is hidden or has expired.','info');
+      }
+      return;
+    }
+    const timer=window.setTimeout(()=>{
+      if(!el.isConnected)return;
+      jumpToMessage(target.messageId);
+      setTarget(null);
+    },80);
+    return ()=>clearTimeout(timer);
+  },[target,messages,activeChatId,activeMainView,isChatLocked,disguisePanic,searchQuery,mediaFilter]);
 
   // Copy Single Message Text to Clipboard
   const handleCopyMessage = (msg: ExtendedChatMessage) => {
@@ -3070,7 +3033,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     // Persist to central Supabase DB for cross-device sync
     saveRemoteMessage(newMsg);
 
-    crossDeviceSync.publish('new_message', newMsg);
+
     try {
       const activeChannel = channelRef.current || getSupabase().channel('whatsapp-one-on-one-room');
       activeChannel.send({
@@ -3216,7 +3179,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
       );
       setMessages(next);
       persistMessages(next);
-      crossDeviceSync.publishHistoryBundle(next).catch(() => {});
+
       deleteRemoteMessageForEveryone(msgId, currentUser).catch((err) => {
         console.warn('Failed to delete remote message for everyone:', err);
       });
@@ -3483,7 +3446,9 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
       if (Array.isArray(saved)) deletedForMeSet = new Set(saved);
     } catch {}
 
-    let list = messages.filter((m) => !deletedForMeSet.has(m.id) && !m.deletedFor?.includes(currentUser));
+    const allowed=(m:ExtendedChatMessage)=>!deletedForMeSet.has(m.id) && !m.deletedFor?.includes(currentUser);
+    const blocked=new Set(messages.filter(m=>!allowed(m)).map(m=>m.id));
+    let list = combine(messages.filter(allowed),restored.filter(m=>allowed(m)&&!blocked.has(m.id)),activeChatId);
     if (mediaFilter !== 'all') {
       if (mediaFilter === 'starred') {
         list = list.filter((m) => m.isStarred);
@@ -3510,7 +3475,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
       list = list.filter((m) => m.type === 'system' || m.sender === 'system' || (now - m.timestamp < durationMs));
     }
     return list;
-  }, [messages, currentUser, searchQuery, mediaFilter, disappearingTimer]);
+  }, [messages, currentUser, searchQuery, mediaFilter, disappearingTimer, archive, activeChatId]);
 
   // First unread incoming message ID for rendering the divider
   const firstUnreadMsgId = useMemo(() => {
@@ -3642,6 +3607,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
 
   return (
     <div className={`fixed inset-0 z-50 w-screen h-[100dvh] md:h-screen flex flex-row overflow-hidden select-none font-sans transition-colors duration-150 ${isDark ? "bg-[#0c1317] text-[#e9edef]" : "bg-[#f0f2f5] text-[#111b21]"}`}>
+      {archiveOpen && <ChatArchive user={currentUser} local={[...messages,...restored]} restore={items=>setArchive({owner:currentUser,items})} close={()=>setArchiveOpen(false)} />}
       {/* Authentic WhatsApp Web desktop decorative top strip */}
       <div className={`hidden md:block fixed top-0 left-0 right-0 h-[127px] pointer-events-none -z-10 ${isDark ? "bg-[#00a884]/20" : "bg-[#00a884]"}`} />
       {/* Hidden File Input for Documents */}
@@ -3702,7 +3668,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           isDark ? 'bg-[#0b141a]' : 'bg-[#efeae2]'
         }`}
       >
-        <div className="w-full flex-1 flex flex-col h-full relative overflow-hidden">
+        <div className="w-full flex-1 min-h-0 flex flex-col relative overflow-hidden">
         {activeMainView === 'gallery' ? (
           /* Gallery View */
           <div className="w-full h-full flex flex-col bg-[#0c1317]">
@@ -3891,16 +3857,16 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
         <div className={`flex items-center gap-1 sm:gap-1.5 shrink-0 ${isDark ? "text-[#959E98]" : "text-[#555E58]"}`}>
           {/* Secure Lock & Return to Academic Mode (ENGIHUB) */}
           <button
-            onClick={handleLogout}
+            onClick={openLibrary}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium transition-all shadow-xs cursor-pointer select-none shrink-0 ${
               isDark
                 ? 'bg-[#152433] hover:bg-[#1d3246] border-[#224466] text-[#78B2E8]'
                 : 'bg-[#EFF6FF] hover:bg-[#DBEAFE] border-[#BFDBFE] text-[#1D4ED8]'
             }`}
-            title="Secure Lock & Return to ENGIHUB Academic Mode (Ctrl+Shift+D)"
+            title="Lock and return to Library"
           >
             <Lock className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-            <span className="hidden sm:inline font-semibold">Lock &amp; Disguise</span>
+            <span className="hidden sm:inline font-semibold">Lock</span>
             <span className="sm:hidden font-semibold">Lock</span>
           </button>
 
@@ -4027,7 +3993,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                         className="w-full text-left px-5 py-2.5 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer flex items-center gap-2.5 tracking-wide text-indigo-600 dark:text-indigo-400 font-medium"
                       >
                         <Images className="w-4 h-4" />
-                        <span>Gallery &amp; Vault</span>
+                        <span>Photos &amp; Vault</span>
                       </button>
 
                       <button
@@ -4126,6 +4092,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                       >
                         Export chat
                       </button>
+                      <button className="w-full text-left px-5 py-3 text-teal-600 font-bold" onClick={()=>{setShowMenu(false);setArchiveOpen(true)}}>Backup &amp; restore</button>
 
                       <button
                         onClick={() => {
@@ -4304,6 +4271,11 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
         </div>
       )}
 
+      {(historyFailed || (targetFailed && target)) && <button type="button"
+        className="w-full bg-amber-100 px-4 py-2 text-sm font-semibold text-amber-950"
+        onClick={()=>{if(target)setTarget({...target});void syncWithRemote.current()}}>
+        Couldn’t load messages. Tap to retry
+      </button>}
       {/* ── 3. CHAT MESSAGES CANVAS ── */}
       <div
         ref={chatScrollRef}
@@ -4554,7 +4526,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
 
                 {/* ── REGULAR IMAGE MESSAGE & WHATSAPP PHOTO COLLAGE GRID ── */}
                 {msg.type === 'image' && !msg.isViewOnce && (
-                  <div className="space-y-1.5 mb-1 select-none">
+                  <div className="space-y-1.5 mb-1 select-none w-[min(66vw,320px)] max-w-full">
                     {/* Multi-Photo WhatsApp Collage (2x2 Grid with +N Overlay) */}
                     {msg.mediaUrls && msg.mediaUrls.length > 1 ? (
                       <div>
@@ -4621,12 +4593,9 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                       </div>
                     ) : (
                       /* Single Photo Bubble */
-                      <div className="relative rounded-xl overflow-hidden bg-black/40 max-h-80 group cursor-pointer" onClick={() => openLightbox(msg)}>
-                        <img
-                          src={msg.mediaUrl || msg.thumbnailUrl}
-                          alt="Photo"
-                          className="w-full h-auto object-cover rounded-xl transition-transform duration-200 group-hover:scale-[1.02]"
-                        />
+                      <div className="relative rounded-xl overflow-hidden bg-black/40 max-h-80 group cursor-pointer" onClick={() => {if(msg.mediaUrl && !msg.mediaUrl.startsWith('blob:'))openLightbox(msg)}}>
+                        {msg.possibleCopy && <p className="p-2 bg-amber-50 text-amber-900 text-xs">Possible copy from a nearby message</p>}
+                        {(!msg.mediaUrl || msg.mediaUrl.startsWith('blob:')) ? <p className="p-3 text-sm bg-slate-100 text-slate-700" onClick={e=>e.stopPropagation()}>Original photo unavailable. Ask the sender to resend or <label className="underline text-teal-700">link a local photo<input type="file" className="hidden" accept="image/*" onChange={e=>attachLocalPhoto(msg,e.target.files?.[0])}/></label>.</p> : <ChatPreview source={msg.mediaUrl} thumbnail={msg.thumbnailUrl} />}
                         {/* HD Badge Overlay */}
                         {msg.isHd && (
                           <div className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur border border-white/20 text-[9px] font-black tracking-widest text-white flex items-center gap-0.5 shadow">
@@ -4677,16 +4646,9 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
 
                 {/* ── REGULAR VIDEO MESSAGE (Playable Directly Inside Chat + Fullscreen & Download) ── */}
                 {msg.type === 'video' && !msg.isViewOnce && (
-                  <div className="space-y-1.5 mb-1 max-w-[340px] sm:max-w-[400px]">
+                  <div className="space-y-1.5 mb-1 w-[min(66vw,340px)] max-w-full">
                     <div className="relative rounded-xl overflow-hidden bg-black/80 max-h-80 flex items-center justify-center border border-white/10 shadow-lg">
-                      <video
-                        src={msg.mediaUrl}
-                        poster={msg.thumbnailUrl}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        className="w-full max-h-80 object-contain rounded-xl"
-                      />
+                      <ChatPreview source={msg.mediaUrl} thumbnail={msg.thumbnailUrl} video />
                     </div>
                     <div className="flex items-center justify-between text-[11px] text-[#8696a0] px-1 pt-0.5">
                       <div className="flex items-center gap-1.5 font-medium">
@@ -5469,8 +5431,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           </button>
         </div>
 
-        {/* Android Bottom Navigation Pill */}
-        <div className="w-28 h-1 bg-[#cfd8dc] dark:bg-white/20 rounded-full mx-auto mt-2 mb-0.5 select-none pointer-events-none md:hidden" />
+  
       </div>
 
       {/* ── WHATSAPP VECTOR SVG EMOJI PICKER DRAWER ── */}
@@ -5501,6 +5462,12 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           </>
         )}
         </div>
+        <MobileTabs activeView={activeMainView} isDark={isDark}
+          unreadCount={activeMainView==='chat'?0:messages.filter(m=>m.sender!==currentUser&&!m.read).length}
+          onSelectView={v=>{
+            setShowMenu(false);setShowEmojiPicker(false);setIsNavSidebarOpen(false);
+            setActiveMainView(v);setMobileView('conversation');
+          }}/>
       </main>
 
       {/* ── MEDIA PREVIEW & SENDER MODAL (Photos & Videos - Supports Multiple Selection & Removals) ── */}
@@ -5785,21 +5752,9 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
             )}
 
             <div className="flex-1 flex items-center justify-center h-full px-2">
-              {lightboxMedia.type === 'video' ? (
-                <video
-                  src={lightboxMedia.url}
-                  controls
-                  autoPlay
-                  playsInline
-                  className="max-h-[75vh] max-w-full rounded-xl shadow-2xl object-contain"
-                />
-              ) : (
-                <img
-                  src={lightboxMedia.url}
-                  alt="Fullscreen"
-                  className="max-h-[75vh] max-w-full object-contain rounded-xl shadow-2xl transition-all duration-200"
-                />
-              )}
+              <ChatPreview key={lightboxMedia.currentIndex} expanded source={lightboxMedia.url}
+                video={lightboxMedia.type==='video'}
+                thumbnail={lightboxMedia.allUrls?.length===1?displayedMessages.find(m=>m.id===lightboxMedia.msgId)?.thumbnailUrl:undefined} />
             </div>
 
             {lightboxMedia.allUrls && lightboxMedia.allUrls.length > 1 && (

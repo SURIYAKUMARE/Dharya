@@ -1,8 +1,27 @@
-# Dharya — Private 1-on-1 Real-Time Space
+# ENGHUB Next 1.0.11
 
-A private, modern, real-time messaging, WebRTC calling, gallery, and life timeline platform built for **Surya & Sadhana**.
+The [live website](https://dharya.vercel.app) and Android app share the React source in `studychat`. The academic library opens first. The Android update package is `com.dharya.navigation` with version code 12.
 
-Live at: **[dharya.vercel.app](https://dharya.vercel.app)**
+## Rebuild the project
+
+Use Node 22 or newer, JDK 21 and the Android SDK. In `studychat`, run the following commands.
+
+```sh
+npm ci
+npm test
+npm run project:sync
+npm run project:check
+```
+
+The sync command builds the site, syncs Capacitor and copies the web assets to the deployment root. The check command compares the bundled assets, app version and both notification plugins. Tests use simulated chat and storage services.
+
+## Local configuration
+
+- Set the existing public Web Push key in `studychat/.env.local` as `VITE_VAPID_PUBLIC_KEY` before rebuilding. Use only client-safe settings in Vite.
+- For native notifications, supply the matching Firebase client configuration at `studychat/android/app/google-services.json`. Keep service account credentials, VAPID private keys and webhook secrets in the server secret store.
+- From `studychat/android`, use `./gradlew :app:assembleRelease -PenghubNext` for ENGHUB Next. On Windows use `.\gradlew.bat`. Sign updates with the existing Next key and increment the version code for each new release. The legacy GitHub signing workflow targets the separate 1.0.3 package.
+- Preserve existing data. Never rerun `supabase_setup.sql` on a populated project because it drops the messages table. A client rebuild does not require a database reset.
+- This source includes the existing client-side login logic. Keep the archive private. A production deployment needs server-enforced authentication and per-user database access control.
 
 ---
 

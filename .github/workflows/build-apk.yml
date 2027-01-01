@@ -38,7 +38,8 @@ jobs:
       - name: Install NPM Dependencies
         run: |
           cd studychat
-          npm install --no-audit
+          npm ci --no-audit
+          npm test
 
       - name: Build Web Application
         run: |
@@ -49,6 +50,8 @@ jobs:
         run: |
           cd studychat
           npx cap sync android
+          node scripts/sync-project.mjs
+          npm run project:check
 
       - name: Configure Firebase Android
         env:

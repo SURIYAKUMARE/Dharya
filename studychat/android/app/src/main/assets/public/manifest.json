@@ -1,11 +1,11 @@
 {
-  "name": "ENGIHUB — Academic Learning Portal",
-  "short_name": "ENGIHUB",
+  "name": "ENGHUB Next",
+  "short_name": "ENGHUB Next",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#FAF8F5",
   "theme_color": "#FAF8F5",
-  "description": "Comprehensive engineering academic learning portal with curriculum, open textbook library, study planner, and assessments.",
+  "description": "Chat, status, timeline and photos.",
   "orientation": "portrait-primary",
   "icons": [
     {

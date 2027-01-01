@@ -32,7 +32,48 @@ export async function uploadAttachment(file: File) {
     contentType: file.type, upsert: false, cacheControl: '3600',
   });
   if (error) throw new Error('Upload failed. Check your connection and retry.');
-  return sign(path);
+  const url = await sign(path);
+  await verifyUpload(url,file);
+  return url;
+}
+
+// Check the actual signed download, not merely the upload response. Avoid
+// downloading a second copy of a large video when the server supports ranges.
+async function verifyUpload(url:string,file:File) {
+  if(!attachmentPath(url))throw Error('Invalid storage link. Please retry.');
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),20000);
+  try {
+    const end=Math.min(file.size,512)-1;
+    const response=await fetch(url,{headers:{Range:'bytes=0-'+end},cache:'no-store',signal:controller.signal});
+    const partial=response.status===206;
+    const range=response.headers.get('content-range');
+    if(partial && range && range!=='bytes 0-'+end+'/'+file.size)throw Error();
+    if(!partial && response.status!==200)throw Error();
+    if(partial && !range){
+      // Some storage CORS configurations don't expose Content-Range.
+      const meta=await fetch(url,{method:'HEAD',cache:'no-store',signal:controller.signal});
+      if(!meta.ok || Number(meta.headers.get('content-length'))!==file.size)throw Error();
+    }
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    if(bytes.length!==(partial?end+1:file.size))throw Error();
+    const original=new Uint8Array(await file.slice(0,bytes.length).arrayBuffer());
+    if(!bytes.every((v,i)=>v===original[i]))throw Error();
+  } catch {
+    throw Error('Could not verify the stored file. Keep the original and retry.');
+  } finally {clearTimeout(timeout)}
+}
+
+export function attachmentPath(src?:string):string|undefined {
+  if(typeof src!=='string'||!src.startsWith(prefix))return;
+  const path=src.slice(prefix.length).split('?')[0];
+  return /^[a-f0-9]{64}[.][a-z0-9]{2,8}$/.test(path)?path:undefined;
+}
+
+export function storedSource(src:unknown,path:unknown):string|undefined {
+  if(typeof src==='string' && src && !src.startsWith('blob:'))return src;
+  if(typeof path==='string' && attachmentPath(prefix+path)===path)return prefix+path+'?renew=1';
+  return typeof src==='string'?src:undefined;
 }
 
 // Old messages keep their original URL. Renew only matching expired storage links.
@@ -60,5 +101,6 @@ export async function freshMediaUrl(src:string){
   if(!src.startsWith(prefix))return src;
   const path=src.slice(prefix.length).split('?')[0];
   if(!/^[a-f0-9]{64}[.][a-z0-9]{2,8}$/.test(path))throw Error('Invalid media path');
-  return sign(path);
+  if(!renewed.has(path))renewed.set(path,sign(path).finally(()=>renewed.delete(path)));
+  return renewed.get(path)!;
 }

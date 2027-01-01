@@ -1,3 +1,4 @@
+import { attachmentPath, storedSource } from './chatMedia';
 import { getSupabase, ExtendedChatMessage } from './supabaseClient';
 import { crossDeviceSync } from './crossDeviceSyncService';
 
@@ -91,6 +92,11 @@ export function rowToMessage(row: any): ExtendedChatMessage {
 
   const isStarred = Array.isArray(row.starred_by) && row.starred_by.length > 0;
   const deletedForAll = !!row.deleted_for_all;
+  const paths = row.formatted_content?.attachmentPaths;
+  const album = row.formatted_content?.mediaUrls;
+  const storedAlbum = Array.isArray(paths) && paths.length>1
+    ? paths.map((path,i)=>storedSource(album?.[i],path)).filter((s):s is string=>!!s)
+    : album;
   const deletedFor = Array.isArray(row.deleted_for) ? row.deleted_for : [];
 
   return {
@@ -103,8 +109,8 @@ export function rowToMessage(row: any): ExtendedChatMessage {
     read: status === 'read',
     status,
     type: msgType,
-    mediaUrl: deletedForAll ? undefined : (row.media_url || undefined),
-    mediaUrls: deletedForAll ? undefined : (row.formatted_content?.mediaUrls || undefined),
+    mediaUrl: deletedForAll ? undefined : (paths ? storedSource(row.media_url,paths[0]) : row.media_url || undefined),
+    mediaUrls: deletedForAll ? undefined : (storedAlbum || undefined),
     thumbnailUrl: deletedForAll ? undefined : (row.media_thumb || undefined),
     reactions:
       typeof row.reactions === 'object' && row.reactions !== null ? row.reactions : {},
@@ -146,6 +152,8 @@ export function messageToRow(msg: ExtendedChatMessage, defaultChatId: string = C
       transcript: msg.transcript || null,
       replyTo: msg.replyTo || null,
       mediaUrls: msg.mediaUrls || null,
+      attachmentPaths: msg.mediaUrl && (msg.type==='image'||msg.type==='video')
+        ? (msg.mediaUrls?.length ? msg.mediaUrls : [msg.mediaUrl]).map(attachmentPath) : undefined,
     },
     media_url: msg.mediaUrl || msg.documentUrl || msg.audioUrl || null,
     media_type: msg.type || 'text',
@@ -280,6 +288,22 @@ export async function saveRemoteMessage(msg: ExtendedChatMessage, chatId: string
   try {
     const supabase = getSupabase();
     const row = messageToRow(msg, chatId);
+    if ((msg.type==='image' || msg.type==='video') && !msg.deletedForAll) {
+      const sources:string[]=row.formatted_content.mediaUrls || [row.media_url];
+      if(!sources.length || sources[0]!==row.media_url || sources.some(s=>!attachmentPath(s)))return false;
+      // A retry must not overwrite a row that was committed before a timeout.
+      const {error}=await supabase.from('messages').upsert(row,{onConflict:'id',ignoreDuplicates:true});
+      if(error)return false;
+      const {data:saved,error:readError}=await supabase.from('messages')
+        .select('id,media_url,media_type,formatted_content,deleted_for_all')
+        .eq('id',row.id).eq('chat_id',row.chat_id).eq('sender_id',row.sender_id).single();
+      if(readError || !saved || saved.deleted_for_all || saved.media_type!==msg.type)return false;
+      const persisted=saved.formatted_content?.mediaUrls || [saved.media_url];
+      return attachmentPath(saved.media_url)===attachmentPath(sources[0]) &&
+        Array.isArray(persisted) && persisted.length===sources.length &&
+        sources.every((s,i)=>attachmentPath(s)===attachmentPath(persisted[i]) &&
+          attachmentPath(s)===saved.formatted_content?.attachmentPaths?.[i]);
+    }
     const { error } = await supabase.from('messages').upsert(row, { onConflict: 'id' });
     if (error) {
       console.warn('[chatSync] saveRemoteMessage error:', error.message);

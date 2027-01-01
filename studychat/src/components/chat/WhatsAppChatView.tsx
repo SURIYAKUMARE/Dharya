@@ -122,6 +122,7 @@ export interface PendingMediaItem {
   id: string;
   file?: File;
   uploadedUrl?: string;
+  uploadedBytes?: number;
   type: 'image' | 'video';
   url: string;
   thumbnailUrl: string;
@@ -2870,8 +2871,9 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           }
         }
         const url = item.uploadedUrl || await uploadAttachment(file);
+        item.uploadedBytes=item.uploadedBytes || file.size;
         urls.push(url);
-        setPendingMediaList(prev => prev.map(p => p.id === item.id ? {...p, uploadedUrl:url} : p));
+        setPendingMediaList(prev => prev.map(p => p.id === item.id ? {...p, uploadedUrl:url, uploadedBytes:item.uploadedBytes} : p));
         setUploadProgressPct(Math.round(90 * (i + 1) / batch.length));
       }
       const album = batch.length > 1 && batch.every(item => item.type === 'image');
@@ -2888,7 +2890,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           mediaUrl: urls[i], mediaUrls: album ? urls : undefined,
           thumbnailUrl: video ? item.thumbnailUrl || undefined : undefined,
           duration: item.duration, isHd: isHdSelected, isViewOnce: isViewOnceSelected,
-          isOpened: false, fileSizeKb: item.fileSizeKb, documentName: item.fileName,
+          isOpened: false, fileSizeKb: Math.ceil((item.uploadedBytes || 0)/1024), documentName: item.fileName,
           replyTo: replyingToMessage ? {
             id: replyingToMessage.id, sender: replyingToMessage.sender,
             text: replyingToMessage.text || replyingToMessage.type || 'Media',

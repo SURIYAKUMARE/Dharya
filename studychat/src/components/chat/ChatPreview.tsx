@@ -10,7 +10,7 @@ export function ChatPreview({source,thumbnail,video,expanded}:Props){
   const [preview,setPreview]=useState(false);
   useEffect(()=>{
     let current=true;
-    setFailed(false);setPreview(false);
+    setFailed(false);setPreview(false);setPending(false);
     if(!source||source.startsWith('blob:')){setUrl(undefined);setFailed(true);return}
     setUrl(source);setPending(false);
     if(attempt){
@@ -19,6 +19,12 @@ export function ChatPreview({source,thumbnail,video,expanded}:Props){
     }
     return ()=>{current=false};
   },[source,attempt]);
+  useEffect(()=>{
+    if(!failed && !preview)return;
+    const retry=()=>setAttempt(n=>n+1);
+    window.addEventListener('online',retry);
+    return ()=>window.removeEventListener('online',retry);
+  },[failed,preview]);
   const thumb=thumbnail?.startsWith('data:image/')?thumbnail:undefined;
   function error(){
     if(!attempt && source?.includes('/object/sign/enghub-chat/')){setAttempt(1);return}

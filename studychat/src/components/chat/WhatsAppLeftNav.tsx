@@ -150,7 +150,7 @@ export const WhatsAppLeftNav: React.FC<WhatsAppLeftNavProps> = ({
         {onCloseMobile && (
           <button
             onClick={onCloseMobile}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 md:hidden cursor-pointer"
+            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             title="Close navigation"
           >
             <X className="w-5 h-5" />
@@ -246,20 +246,9 @@ export const WhatsAppLeftNav: React.FC<WhatsAppLeftNavProps> = ({
 
   return (
     <>
-      {/* ── Desktop Permanent Sidebar on the Left Free Space ── */}
-      <aside
-        className={`hidden md:block w-64 shrink-0 h-full border-r z-40 transition-colors shadow-[1px_0_4px_rgba(0,0,0,0.02)] select-none ${
-          isDark
-            ? 'bg-[#111b21] border-[#222e35] text-[#e9edef]'
-            : 'bg-white border-[#e2e8f0] text-[#0f172a]'
-        }`}
-      >
-        {navContent}
-      </aside>
-
       {/* ── Mobile Slide-out Drawer (Backdrop + Sidebar) ── */}
       {isOpenMobile && (
-        <div className="fixed inset-0 z-50 md:hidden flex">
+        <div className="fixed inset-0 z-50 flex">
           {/* Backdrop */}
           <div
             onClick={onCloseMobile}
@@ -287,7 +276,7 @@ export function MobileTabs({activeView,onSelectView,isDark,unreadCount=0}:WhatsA
     ['chat','Chat',MessageSquare],['status','Status',CircleDot],
     ['timeline','Timeline',GitBranch],['gallery','Photos',Images]
   ] as const;
-  return <nav aria-label="Main navigation" className={`md:hidden shrink-0 grid grid-cols-4 border-t pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))] ${isDark?'bg-[#111b21] border-white/10 text-slate-300':'bg-white border-slate-200 text-slate-600'}`}>
+  return <nav aria-label="Main navigation" className={`shrink-0 grid grid-cols-4 border-t pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))] ${isDark?'bg-[#111b21] border-white/10 text-slate-300':'bg-white border-slate-200 text-slate-600'}`}>
     {tabs.map(([id,title,Icon])=>{
       const selected=activeView===id || (activeView==='recycle' && id==='gallery');
       return <button type="button" key={id} onClick={()=>onSelectView(id)} aria-current={selected?'page':undefined}

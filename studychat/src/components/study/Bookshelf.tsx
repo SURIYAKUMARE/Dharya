@@ -10,7 +10,7 @@ export function Bookshelf({onChoose}:{onChoose:()=>void}){
     [b.title,b.author,b.tag].some(v=>v.toLowerCase().includes(term)));
   return <main className="h-[100dvh] overflow-y-auto bg-[#f9f8f3] text-[#173e38] font-sans">
     <header className="sticky top-0 z-30 bg-[#f9f8f3] border-b border-[#173e38]/10 pt-[max(16px,env(safe-area-inset-top))]">
-      <div className="max-w-5xl mx-auto px-5 pb-4">
+      <div className="max-w-lg mx-auto px-5 pb-4">
         <div className="flex items-center gap-2 font-bold text-lg"><BookOpen size={24}/>ENGHUB Library</div>
         <div className="flex items-center gap-3 mt-4 px-4 bg-white rounded-xl border border-[#173e38]/15">
           <Search size={18} aria-hidden="true"/>
@@ -19,10 +19,10 @@ export function Bookshelf({onChoose}:{onChoose:()=>void}){
         </div>
       </div>
     </header>
-    <section className="max-w-5xl mx-auto p-5 pb-16">
+    <section className="max-w-lg mx-auto p-5 pb-16">
       <div className="flex items-baseline justify-between mb-5"><h1 className="text-2xl font-bold tracking-tight">{term?'Results':'Bookshelf'}</h1><span className="text-xs text-[#54716b]">{books.length} titles</span></div>
       {!books.length&&<p>No matches. Try another title or author.</p>}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-x-5 gap-y-7">
+      <div className="grid grid-cols-2 gap-x-5 gap-y-7">
         {books.map(book=><button type="button" key={book.id} aria-label={book.title} className="min-w-0 text-left self-start rounded-md focus-visible:outline-teal-700 active:scale-[.97] transition-transform" onClick={onChoose}>
           <div className="w-full aspect-[3/4] mb-3 drop-shadow-md"><BookCoverRenderer book={book} isHovered={false}/></div>
           <div className="text-sm font-semibold leading-snug line-clamp-2">{book.title}</div>

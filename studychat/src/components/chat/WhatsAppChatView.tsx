@@ -3622,10 +3622,8 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
   }
 
   return (
-    <div className={`fixed inset-0 z-50 w-screen h-[100dvh] md:h-screen flex flex-row overflow-hidden select-none font-sans transition-colors duration-150 ${isDark ? "bg-[#0c1317] text-[#e9edef]" : "bg-[#f0f2f5] text-[#111b21]"}`}>
+    <div className={`fixed inset-0 z-50 w-screen h-[100dvh] flex flex-row overflow-hidden select-none font-sans transition-colors duration-150 ${isDark ? "bg-[#0c1317] text-[#e9edef]" : "bg-[#f0f2f5] text-[#111b21]"}`}>
       {archiveOpen && <ChatArchive user={currentUser} local={[...messages,...restored]} restore={items=>setArchive({owner:currentUser,items})} close={()=>setArchiveOpen(false)} />}
-      {/* Authentic WhatsApp Web desktop decorative top strip */}
-      <div className={`hidden md:block fixed top-0 left-0 right-0 h-[127px] pointer-events-none -z-10 ${isDark ? "bg-[#00a884]/20" : "bg-[#00a884]"}`} />
       {/* Hidden File Input for Documents */}
       <input
         type="file"
@@ -3775,14 +3773,14 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
           /* Active Chat Conversation */
           <>
 {/* ── 1. WHATSAPP HEADER ── */}
-      <div className={`px-2 sm:px-4 pt-[calc(env(safe-area-inset-top,0px)+6px)] pb-2.5 flex items-center justify-between border-b z-30 shrink-0 shadow-xs min-h-[58px] md:min-h-[60px] md:pt-2 transition-colors ${
-        isDark ? 'bg-[#1f2c34] md:bg-[#202c33] border-[#2a3942]' : 'bg-[#f0f2f5] border-[#d1d7db]'
+      <div className={`px-2 sm:px-4 pt-[calc(env(safe-area-inset-top,0px)+6px)] pb-2.5 flex items-center justify-between border-b z-30 shrink-0 shadow-xs min-h-[58px] transition-colors ${
+        isDark ? 'bg-[#1f2c34] border-[#2a3942]' : 'bg-[#f0f2f5] border-[#d1d7db]'
       }`}>
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 mr-2">
           {/* Mobile Navigation Menu Drawer Button */}
           <button
             onClick={() => setIsNavSidebarOpen(true)}
-            className="p-1 -ml-1 rounded-xl hover:bg-white/10 text-[#aebac1] hover:text-white transition-colors flex items-center gap-1 md:hidden shrink-0 cursor-pointer active:scale-95"
+            className="p-1 -ml-1 rounded-xl hover:bg-white/10 text-[#aebac1] hover:text-white transition-colors flex items-center gap-1 shrink-0 cursor-pointer active:scale-95"
             title="Open Chat Navigation (Chat, Status, Gallery, Timeline)"
             aria-label="Open Navigation Menu"
           >
@@ -3901,32 +3899,6 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                 {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
               </span>
             )}
-          </button>
-
-          {/* In-chat Search (Desktop only) */}
-          <button
-            onClick={() => setSidePanelMode((prev) => (prev === 'search' ? 'none' : 'search'))}
-            className={`p-2 rounded-full transition-colors hidden md:flex shrink-0 ${
-              sidePanelMode === 'search'
-                ? 'bg-[#00a884]/20 text-[#00a884]'
-                : 'hover:bg-white/10 hover:text-white'
-            }`}
-            title="Search messages (Ctrl+F)"
-          >
-            <Search className="w-4 h-4" />
-          </button>
-
-          {/* Shared Media & Docs (Desktop only) */}
-          <button
-            onClick={() => setSidePanelMode((prev) => (prev === 'media' ? 'none' : 'media'))}
-            className={`p-2 rounded-full transition-colors hidden md:flex shrink-0 ${
-              sidePanelMode === 'media'
-                ? 'bg-[#00a884]/20 text-[#00a884]'
-                : 'hover:bg-white/10 hover:text-white'
-            }`}
-            title="Shared media, files & voice notes"
-          >
-            <Images className="w-4 h-4" />
           </button>
 
           {/* Video Call */}

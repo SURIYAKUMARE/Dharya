@@ -179,25 +179,44 @@ export function messageToRow(msg: ExtendedChatMessage, defaultChatId: string = C
  */
 // The relay has no durable attachment history. Fetch missing rows in small
 // batches and merge them without writing old messages back to the server.
-export async function fetchChatChanges(chatId:string,known:Set<string>,initial:boolean,onBatch?:(batch:ExtendedChatMessage[])=>void) {
+export async function fetchChatChanges(chatId:string, known:Set<string>, catchUp:boolean,
+  onBatch?:(batch:ExtendedChatMessage[])=>void, stopped:()=>boolean=()=>false) {
   const db=getSupabase();
-  const {data,error}=await db.from('messages')
-    .select('id,deleted_for_all,deleted_for,edited_at,media_type')
-    .eq('chat_id',chatId).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(101);
-  if(error || !data) throw Error('Could not read chat history');
-  const recent=data.slice(0,100);
-  const stamp=(r:typeof recent[number])=>JSON.stringify([r.id,r.deleted_for_all,r.deleted_for,r.edited_at,r.media_type]);
-  const missing=recent.filter(r=>initial||!known.has(stamp(r))).map(r=>r.id);
   const messages:ExtendedChatMessage[]=[];
-  for(let i=0;i<missing.length;i+=20){
-    const ids=missing.slice(i,i+20);
-    const part=await db.from('messages').select('*').eq('chat_id',chatId).in('id',ids);
-    if(part.error||!part.data)throw Error('Could not load chat attachments');
-    const batch=part.data.map(rowToMessage);
-    messages.push(...batch);
-    onBatch?.(batch);
+  const next=new Set(known);
+  const size=100;
+  const deadline=(ms:number)=>{
+    if(typeof AbortSignal.timeout==='function')return AbortSignal.timeout(ms);
+    const controller=new AbortController();
+    setTimeout(()=>controller.abort(),ms);
+    return controller.signal;
+  };
+  // Scan beyond the latest page on login/resume, even if old cached rows
+  // surround a gap. A read receipt is not proof that this device has a copy.
+  for(let start=0; !stopped(); start+=size) {
+    const {data,error}=await db.from('messages')
+      .select('id,deleted_for_all,deleted_for,edited_at,media_type')
+      .eq('chat_id',chatId).order('created_at',{ascending:false}).order('id',{ascending:false})
+      .range(start,start+size-1).abortSignal(deadline(20000));
+    if(error || !data) throw Error('Could not read chat history');
+    const stamps=new Map(data.map(r=>[r.id,JSON.stringify([r.id,r.deleted_for_all,r.deleted_for,r.edited_at,r.media_type])] as const));
+    const missing=data.filter(r=>!next.has(stamps.get(r.id)!)).map(r=>r.id);
+    for(let i=0;i<missing.length && !stopped();i+=20){
+      const ids=missing.slice(i,i+20);
+      const part=await db.from('messages').select('*').eq('chat_id',chatId).in('id',ids)
+        .abortSignal(deadline(30000));
+      if(part.error||!part.data)throw Error('Could not load chat attachments');
+      const batch=part.data.map(rowToMessage);
+      if(stopped())break;
+      messages.push(...batch);
+      onBatch?.(batch);
+      // Do not checkpoint rows skipped by a partial response.
+      for(const row of part.data) next.add(stamps.get(row.id)!);
+      if(batch.length!==ids.length)throw Error('Incomplete message page');
+    }
+    if(data.length<size || (!catchUp && missing.length<size))break;
   }
-  return {known:new Set(recent.map(stamp)),messages,hasMore:data.length>100};
+  return {known:next,messages,hasMore:false};
 }
 
 export async function fetchRemoteMessages(
@@ -376,7 +395,8 @@ export async function updateRemoteStatus(
     } else if (status === 'delivered') {
       updateData.delivered_at = new Date().toISOString();
     }
-    const { error } = await supabase.from('messages').update(updateData).eq('id', msgId);
+    const query = supabase.from('messages').update(updateData).eq('id', msgId);
+    const { error } = await (status==='delivered' ? query.neq('status','read') : query);
     if (error) {
       console.warn('[chatSync] updateRemoteStatus error:', error.message);
       return false;

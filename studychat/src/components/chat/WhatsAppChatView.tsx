@@ -18,7 +18,6 @@ import {
   PERMITTED_CONVERSATIONS,
   ConversationInfo,
   updateRemoteStatus,
-  markAllIncomingAsRead,
   updateRemoteReactions,
   updateRemotePin,
   updateRemoteStar,
@@ -954,7 +953,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
         try {
           const parsed = JSON.parse(e.newValue);
           if (Array.isArray(parsed)) {
-            setMessages(parsed);
+            setMessages(prev => mergeMessages(parsed,prev));
           }
         } catch {}
       }
@@ -972,12 +971,14 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     let stopped = false, busy = false, initial = true, queued = false;
     let known = new Set<string>();
     const sync = async () => {
-      if (stopped || document.hidden || !navigator.onLine) return;
+      if (stopped || document.hidden) return;
       // A push may arrive after the initial ID query but before its rows load.
       if (busy) { queued = true; return; }
       busy = true;
       try {
-        const result = await fetchChatChanges(id,known,initial,batch=>{
+        const catchUp=initial;
+        initial=false;
+        const result = await fetchChatChanges(id,known,catchUp,batch=>{
           if(stopped || activeChatIdRef.current!==id || !batch.length)return;
           setMessages(prev=>{
             if(activeChatIdRef.current!==id)return prev;
@@ -985,31 +986,34 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
             persistMessages(next,id);
             return next;
           });
-        });
+        },()=>stopped || activeChatIdRef.current!==id);
         if(stopped || activeChatIdRef.current!==id)return;
-        if(initial)setHasMoreMessages(result.hasMore);
-        initial=false;
+        if(catchUp)setHasMoreMessages(result.hasMore);
         known=result.known;
         setHistoryFailed(false);
       } catch {
+        initial=true;
         if(!stopped)setHistoryFailed(true);
       } finally {
         busy = false;
         if (queued && !stopped) { queued = false; void sync(); }
       }
     };
+    const resume=()=>{initial=true;void sync()};
     syncWithRemote.current=sync;
+    window.addEventListener('pageshow',resume);
     void sync();
     const timer=window.setInterval(sync,8000);
-    window.addEventListener('focus',sync);
-    window.addEventListener('online',sync);
-    document.addEventListener('visibilitychange',sync);
+    window.addEventListener('focus',resume);
+    window.addEventListener('online',resume);
+    document.addEventListener('visibilitychange',resume);
     return ()=>{
       stopped=true;
       clearInterval(timer);
-      window.removeEventListener('focus',sync);
-      window.removeEventListener('online',sync);
-      document.removeEventListener('visibilitychange',sync);
+      window.removeEventListener('pageshow',resume);
+      window.removeEventListener('focus',resume);
+      window.removeEventListener('online',resume);
+      document.removeEventListener('visibilitychange',resume);
     };
   },[activeChatId,currentUser]);
 
@@ -1326,22 +1330,6 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                 });
               } catch {}
 
-              // If chat is open, user immediately views it -> acknowledge read receipt
-              if (readReceiptsEnabledRef.current && document.visibilityState === 'visible') {
-                setTimeout(() => {
-                  updateRemoteStatus(incoming.id, 'read');
-                  try {
-                    channel.send({
-                      type: 'broadcast',
-                      event: 'message_read',
-                      payload: {
-                        msgId: incoming.id,
-                        reader: currentUser,
-                      },
-                    });
-                  } catch {}
-                }, 400);
-              }
             }
           }
         })
@@ -1646,15 +1634,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
               payload: { user: currentUser },
             });
 
-            // If we have read receipts enabled, mark all incoming unread messages as read
-            if (readReceiptsEnabledRef.current) {
-              markAllIncomingAsRead(currentUser, activeChatId);
-              channel.send({
-                type: 'broadcast',
-                event: 'all_messages_read',
-                payload: { reader: currentUser, readUpTo: Date.now() },
-              });
-            }
+            void syncWithRemote.current();
           }
         });
 
@@ -1738,27 +1718,6 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                 deviceId: crossDeviceSync.getDeviceId(),
               });
 
-              // 2. If chat is active and tab is visible, immediately send READ status (shows Double Blue Tick for sender)
-              const isLookingAtChat =
-                activeMainView === 'chat' &&
-                typeof document !== 'undefined' &&
-                !document.hidden &&
-                document.visibilityState === 'visible';
-
-              if (isLookingAtChat && readReceiptsEnabledRef.current) {
-                crossDeviceSync.publish('message_status_update', {
-                  msgId: incoming.id,
-                  status: 'read',
-                  deviceId: crossDeviceSync.getDeviceId(),
-                });
-                setMessages((prev) => {
-                  const next = prev.map((m) =>
-                    m.id === incoming.id ? { ...m, status: 'read' as const, read: true } : m
-                  );
-                  persistMessages(next);
-                  return next;
-                });
-              }
             }
           }
         } else if (event === 'message_status_update') {
@@ -2037,52 +1996,36 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     } catch {}
   }, [currentUser, partnerUser, activeChatId]);
 
-  // Active WhatsApp Read Receipts synchronization on tab focus, visibility change, and view change
-  useEffect(() => {
-    const markAllIncomingRead = () => {
-      if (activeMainView !== 'chat') return;
-      if (typeof document !== 'undefined' && (document.hidden || document.visibilityState !== 'visible')) return;
-      if (!readReceiptsEnabledRef.current) return;
-
-      setMessages((prev) => {
-        let hasUnread = false;
-        const unreadIds: string[] = [];
-        const next = prev.map((m) => {
-          if (m.sender !== currentUser && (!m.read || m.status !== 'read')) {
-            hasUnread = true;
-            unreadIds.push(m.id);
-            return { ...m, status: 'read' as const, read: true };
-          }
-          return m;
-        });
-
-        if (hasUnread) {
-          persistMessages(next);
-          crossDeviceSync.publish('all_messages_read', {
-            reader: currentUser,
-            readUpTo: Date.now(),
-            deviceId: crossDeviceSync.getDeviceId(),
+  // A new session must fetch history before marking anything read.
+  const pendingReads=useRef(new Set<string>());
+  useEffect(()=>{
+    const root=chatScrollRef.current;
+    if(!root || !readReceiptsEnabled || activeMainView!=='chat' || isChatLocked || disguisePanic ||
+       typeof IntersectionObserver==='undefined')return;
+    const observer=new IntersectionObserver(entries=>{
+      for(const entry of entries){
+        if(!entry.isIntersecting || document.hidden || activeChatIdRef.current!==activeChatId)continue;
+        const id=entry.target.getAttribute('data-unread');
+        if(!id || pendingReads.current.has(id))continue;
+        pendingReads.current.add(id);
+        void updateRemoteStatus(id,'read').then(ok=>{
+          if(!ok || activeChatIdRef.current!==activeChatId)return;
+          setMessages(prev=>{
+            const next=prev.map(m=>m.id===id?{...m,status:'read' as const,read:true}:m);
+            persistMessages(next,activeChatId);
+            return next;
           });
-          unreadIds.forEach((id) => {
-            crossDeviceSync.publish('message_status_update', {
-              msgId: id,
-              status: 'read',
-              deviceId: crossDeviceSync.getDeviceId(),
-            });
-          });
-        }
-        return next;
-      });
+        }).finally(()=>pendingReads.current.delete(id));
+      }
+    },{root});
+    const observe=()=>{
+      observer.disconnect();
+      if(!document.hidden)root.querySelectorAll('[data-unread]').forEach(el=>observer.observe(el));
     };
-
-    markAllIncomingRead();
-    window.addEventListener('focus', markAllIncomingRead);
-    document.addEventListener('visibilitychange', markAllIncomingRead);
-    return () => {
-      window.removeEventListener('focus', markAllIncomingRead);
-      document.removeEventListener('visibilitychange', markAllIncomingRead);
-    };
-  }, [activeMainView, currentUser]);
+    observe();
+    document.addEventListener('visibilitychange',observe);
+    return ()=>{observer.disconnect();document.removeEventListener('visibilitychange',observe)};
+  },[messages,activeChatId,currentUser,activeMainView,readReceiptsEnabled,isChatLocked,disguisePanic,searchQuery,mediaFilter]);
 
   useEffect(() => {
     const lastMsg = messages[messages.length - 1];
@@ -2095,7 +2038,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
     } else {
       setUnreadCountBelow((prev) => prev + 1);
     }
-  }, [messages, currentUser]);
+  }, [messages[messages.length-1]?.id, currentUser]);
 
   // Handle Media Selected (Photo or Video from Camera or Gallery - Supports Multiple Photos)
   const handleMediaFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -4429,6 +4372,7 @@ export const WhatsAppChatView: React.FC<WhatsAppChatViewProps> = ({ initialTab =
                   {/* Message Bubble with Authentic Speech Tail */}
                   <div
                     id={`msg-${msg.id}`}
+                    data-unread={!isMe && !msg.read && !msg.deletedForAll ? msg.id : undefined}
                     className={`relative w-full px-3 py-1.5 shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] transition-all select-none ${
                       isConsecutive
                         ? 'rounded-[8px]'

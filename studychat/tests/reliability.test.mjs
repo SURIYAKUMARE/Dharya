@@ -50,11 +50,11 @@ const fakeDB = {from() {
   return {
     upsert(row) { history.push(structuredClone(row)); return {error:null}; },
     select(){return this;}, eq(){return this;}, order(){return this;},
-    limit(n){return {data:history.slice(-n)};},
-    in(_,ids){return {data:history.filter(row=>ids.includes(row.id))};}
+    range(start,end){return {abortSignal:()=>({data:history.slice().reverse().slice(start,end+1)})};},
+    in(_,ids){return {abortSignal:()=>({data:history.filter(row=>ids.includes(row.id))})};}
   };
 }};
-const syncContext=vm.createContext({exports:{},console, require:()=>({getSupabase:()=>fakeDB})});
+const syncContext=vm.createContext({exports:{},AbortSignal,console, require:()=>({getSupabase:()=>fakeDB})});
 vm.runInContext(compile('chatSyncService.ts'),syncContext);
 const sync=syncContext.exports;
 for (const type of ['text','image','video']) {
@@ -76,3 +76,22 @@ assert.equal(history[2].media_duration,68);
 assert.equal(recipient[2].duration,'1:08');
 assert.equal((await sync.fetchChatChanges(sync.CHAT_ID,firstLoad.known,false)).messages.length,0);
 console.log('PASS: fresh login reads text, photo and video with correct duration and no duplicates');
+
+// Offline catch-up must also fill gaps surrounded by older local rows and a live arrival.
+for(let i=0;i<235;i++){
+  history.push({...history[0],id:'offline-'+i,created_at:new Date(2000+i).toISOString(),
+    sender_id:i%2?'surya':'sadhana',status:'read'});
+}
+for(const user of ['surya','sadhana']){
+  let local=[recipient[0],sync.rowToMessage(history.at(-1))];
+  const resumed=await sync.fetchChatChanges(sync.CHAT_ID,firstLoad.known,true,batch=>{
+    local=sync.mergeMessages(local,batch);
+  });
+  assert.equal(resumed.messages.length,235);
+  assert.equal(local.length,236);
+  assert.equal(local.filter(m=>m.sender!==user && m.id.startsWith('offline-')).length,user==='surya'?118:117);
+  assert.equal(new Set(local.map(m=>m.id)).size,local.length);
+  assert.equal((await sync.fetchChatChanges(sync.CHAT_ID,resumed.known,true)).messages.length,0);
+}
+assert.equal((await sync.fetchChatChanges(sync.CHAT_ID,new Set(),true)).messages.length,238);
+console.log('PASS: offline history gaps for both users, including read rows and more than two pages');
